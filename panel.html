@@ -78,24 +78,13 @@
           opacity: 0.35;
         }
       }
-      header select {
-        font: inherit;
-        font-size: 11px;
-        color: var(--orca-muted-foreground, #9a97a8);
-        background: transparent;
-        border: 1px solid var(--orca-border, #37334a);
-        border-radius: 6px;
-        padding: 2px 3px;
-        flex: none;
-        cursor: pointer;
-      }
       header .token {
         font-size: 11px;
         color: var(--orca-muted-foreground, #9a97a8);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        max-width: 16%;
+        max-width: 40%;
         cursor: pointer;
       }
       #msgs {
@@ -239,12 +228,6 @@
           <span class="status"><span class="dot" id="dot"></span><span id="statusText">连接中…</span></span>
         </div>
       </div>
-      <select id="avatarMode" title="头像显示位置">
-        <option value="both">头像：两处</option>
-        <option value="header">头像：顶部</option>
-        <option value="inline">头像：对话里</option>
-        <option value="off">头像：关</option>
-      </select>
       <span class="token" id="token" title="连接令牌（点一下全选，复制后发给 Muse 一次即可）"></span>
     </header>
     <div id="msgs"><div class="empty" id="empty">跟 Muse 说点什么吧</div></div>
@@ -267,7 +250,6 @@
       const statusEl = document.getElementById('statusText')
       const nameEl = document.getElementById('nameText')
       const avatarEl = document.getElementById('avatar')
-      const modeEl = document.getElementById('avatarMode')
       const attachBar = document.getElementById('attachBar')
       const attachThumb = document.getElementById('attachThumb')
       const attachName = document.getElementById('attachName')
@@ -348,7 +330,7 @@
         if (allMsgs.length === 0) {
           const div = document.createElement('div')
           div.className = 'empty'
-          div.textContent = '跟 Muse 说点什么吧'
+          div.textContent = emptyText()
           msgsEl.appendChild(div)
           return
         }
@@ -366,14 +348,28 @@
         msgsEl.scrollTop = msgsEl.scrollHeight
       }
 
-      function applyAvatarMode(save) {
+      function applyAvatarMode() {
         avatarEl.style.display =
           avatarMode === 'both' || avatarMode === 'header' ? '' : 'none'
-        modeEl.value = avatarMode
         renderAll()
-        if (save) {
-          plugin.request('chat.prefs.set', { avatarMode }, { timeoutMs: 8000 }).catch(() => {})
+      }
+
+      // The avatar placement lives in Orca's own plugin settings
+      // (Settings → Plugins → Muse Chat); poll it and follow changes.
+      async function pollPrefs() {
+        try {
+          const prefs = await plugin.request('chat.prefs.get', {}, { timeoutMs: 8000 })
+          if (prefs && prefs.avatarMode && prefs.avatarMode !== avatarMode) {
+            avatarMode = prefs.avatarMode
+            applyAvatarMode()
+          }
+        } catch {
+          // worker not up yet
         }
+      }
+
+      function emptyText() {
+        return '跟 ' + (nameEl.textContent || 'Muse') + ' 说点什么吧'
       }
 
       function setAvatarSrc(src) {
@@ -413,7 +409,11 @@
         if (!p) return
         const a = p.activity || {}
         const idn = p.identity || {}
-        if (idn.name) nameEl.textContent = idn.name
+        if (idn.name) {
+          nameEl.textContent = idn.name
+          const e = msgsEl.querySelector('.empty')
+          if (e) e.textContent = emptyText()
+        }
         const ver = typeof idn.avatarVer === 'number' ? idn.avatarVer : lastAvatarVer
         const st = !p.connected ? avatarState : a.state && a.state !== 'idle' ? a.state : 'idle'
         if (ver !== lastAvatarVer || st !== avatarState) {
@@ -530,7 +530,7 @@
           inputEl.value = ''
           inputEl.style.height = 'auto'
           clearPendingImage()
-          renderPresence({ connected: true, activity: { state: 'thinking', text: 'Muse 正在处理…' } })
+          renderPresence({ connected: true, activity: { state: 'thinking', text: nameEl.textContent + ' 正在处理…' } })
         } catch {
           // keep the draft and the pending image so the user can retry
         } finally {
@@ -557,11 +557,6 @@
         sel.removeAllRanges()
         sel.addRange(range)
       })
-      modeEl.addEventListener('change', () => {
-        avatarMode = modeEl.value
-        applyAvatarMode(true)
-      })
-
       try {
         plugin.on('chat.message', (msg) => addMsg(msg))
       } catch {
@@ -584,12 +579,13 @@
       } catch {
         // default 'both'
       }
-      applyAvatarMode(false)
+      applyAvatarMode()
       await refresh()
       await pollPresence()
       setInterval(() => {
         refresh()
         pollPresence()
+        pollPrefs()
       }, 3000)
       inputEl.focus()
     </script>

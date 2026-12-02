@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.5).
+// Muse Chat worker (v0.3.6).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -36,6 +36,7 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url))
+let hostOrca = null // set in activate(); used for host API calls (settings)
 
 const PORT = 8791
 const DATA_DIR = path.join(os.homedir(), '.muse-orca-chat')
@@ -303,6 +304,7 @@ function startServer() {
 
 /** @type {import('orca/worker').Activate} */
 export default async function activate(orca) {
+  hostOrca = orca
   orcaRef = orca
   loadAll()
   startServer()
@@ -327,7 +329,7 @@ export default async function activate(orca) {
     }
     if (!trimmed && !imageRef) throw new Error('empty message')
     const msg = append('user', trimmed, false, imageRef ? { image: imageRef } : {})
-    setActivity('thinking', 'Muse 正在处理…')
+    setActivity('thinking', `${state.identity.name} 正在处理…`)
     return msg
   })
 
@@ -372,7 +374,21 @@ export default async function activate(orca) {
 
   orca.panels.handle('chat.presence', async () => presence())
 
-  orca.panels.handle('chat.prefs.get', async () => state.prefs || { avatarMode: 'both' })
+  orca.panels.handle('chat.prefs.get', async () => {
+    // Source of truth: the plugin's own Orca setting (Settings → Plugins →
+    // Muse Chat), contributed via contributes.settings. Fall back to the
+    // last panel-chosen value, then the default.
+    try {
+      if (hostOrca && hostOrca.host && hostOrca.host.has('settings.get')) {
+        const r = await hostOrca.host.call('settings.get', {})
+        const v = r && r.settings ? r.settings.avatarMode : undefined
+        if (['both', 'header', 'inline', 'off'].includes(v)) return { avatarMode: v }
+      }
+    } catch {
+      // settings unavailable (older Orca / not granted); use the fallback
+    }
+    return state.prefs || { avatarMode: 'both' }
+  })
 
   orca.panels.handle('chat.prefs.set', async ({ avatarMode } = {}) => {
     const allowed = ['both', 'header', 'inline', 'off']
