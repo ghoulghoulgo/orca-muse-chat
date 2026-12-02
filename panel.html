@@ -1,0 +1,319 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        background: var(--orca-background, #1b1b22);
+        color: var(--orca-foreground, #eceaf4);
+        font: 13px/1.5 system-ui, 'Segoe UI', sans-serif;
+      }
+      header {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--orca-border, #37334a);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .me {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+      }
+      #avatar {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        object-fit: cover;
+        background: #f7c948;
+        flex: none;
+      }
+      .who {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .who .title {
+        font-weight: 600;
+        line-height: 1.25;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        color: var(--orca-muted-foreground, #9a97a8);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #8a8798;
+        flex: none;
+      }
+      .dot.on {
+        background: #3fb96f;
+      }
+      .dot.busy {
+        background: #e8a33d;
+        animation: pulse 1.1s ease-in-out infinite;
+      }
+      @keyframes pulse {
+        50% {
+          opacity: 0.35;
+        }
+      }
+      header .token {
+        font-size: 11px;
+        color: var(--orca-muted-foreground, #9a97a8);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 40%;
+        cursor: pointer;
+      }
+      #msgs {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .msg {
+        max-width: 88%;
+        padding: 7px 10px;
+        border-radius: 10px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .msg.user {
+        align-self: flex-end;
+        background: var(--orca-primary, #5f57c9);
+        color: var(--orca-primary-foreground, #ffffff);
+        border-bottom-right-radius: 3px;
+      }
+      .msg.muse {
+        align-self: flex-start;
+        background: var(--orca-muted, #2a2838);
+        border-bottom-left-radius: 3px;
+      }
+      .msg.receipt {
+        align-self: center;
+        background: transparent;
+        color: var(--orca-muted-foreground, #9a97a8);
+        font-size: 11px;
+        padding: 1px 8px;
+      }
+      .empty {
+        color: var(--orca-muted-foreground, #9a97a8);
+        text-align: center;
+        margin-top: 24px;
+      }
+      footer {
+        border-top: 1px solid var(--orca-border, #37334a);
+        padding: 8px;
+        display: flex;
+        gap: 6px;
+        align-items: flex-end;
+      }
+      textarea {
+        flex: 1;
+        resize: none;
+        max-height: 110px;
+        min-height: 34px;
+        padding: 7px 9px;
+        border-radius: 8px;
+        border: 1px solid var(--orca-border, #37334a);
+        background: var(--orca-background, #1b1b22);
+        color: inherit;
+        font: inherit;
+      }
+      textarea:focus {
+        outline: 2px solid var(--orca-primary, #5f57c9);
+        outline-offset: -1px;
+      }
+      button {
+        padding: 7px 14px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--orca-primary, #5f57c9);
+        color: var(--orca-primary-foreground, #ffffff);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="me">
+        <img id="avatar" src="avatar.png" alt="Muse" />
+        <div class="who">
+          <span class="title" id="nameText">Muse</span>
+          <span class="status"><span class="dot" id="dot"></span><span id="statusText">连接中…</span></span>
+        </div>
+      </div>
+      <span class="token" id="token" title="连接令牌（点一下全选，复制后发给 Muse 一次即可）"></span>
+    </header>
+    <div id="msgs"><div class="empty" id="empty">跟 Muse 说点什么吧</div></div>
+    <footer>
+      <textarea id="input" rows="1" placeholder="输入消息，Enter 发送"></textarea>
+      <button id="send" type="button">发送</button>
+    </footer>
+    <script type="module">
+      const plugin = orca.plugin
+      const msgsEl = document.getElementById('msgs')
+      const emptyEl = document.getElementById('empty')
+      const inputEl = document.getElementById('input')
+      const sendEl = document.getElementById('send')
+      const tokenEl = document.getElementById('token')
+      const dotEl = document.getElementById('dot')
+      const statusEl = document.getElementById('statusText')
+      const nameEl = document.getElementById('nameText')
+      const avatarEl = document.getElementById('avatar')
+      const seen = new Set()
+      let lastAvatarVer = -1
+
+      function addMsg(msg) {
+        if (!msg || seen.has(msg.id)) return
+        seen.add(msg.id)
+        emptyEl?.remove()
+        const div = document.createElement('div')
+        div.className =
+          'msg ' + (msg.receipt ? 'receipt' : msg.from === 'user' ? 'user' : 'muse')
+        div.textContent = msg.text
+        msgsEl.appendChild(div)
+        msgsEl.scrollTop = msgsEl.scrollHeight
+      }
+
+      async function applyIdentity(ver) {
+        try {
+          const idn = await plugin.request('chat.identity', {}, { timeoutMs: 8000 })
+          if (idn.name) nameEl.textContent = idn.name
+          if (idn.avatarDataUrl) avatarEl.src = idn.avatarDataUrl
+          lastAvatarVer = ver
+        } catch {
+          // keep the current name/avatar; retried on the next change
+        }
+      }
+
+      function renderPresence(p) {
+        if (!p) return
+        const a = p.activity || {}
+        const idn = p.identity || {}
+        if (idn.name) nameEl.textContent = idn.name
+        if (typeof idn.avatarVer === 'number' && idn.avatarVer !== lastAvatarVer) {
+          applyIdentity(idn.avatarVer)
+        }
+        if (!p.connected) {
+          dotEl.className = 'dot'
+          statusEl.textContent = '未连接'
+        } else if (a.state && a.state !== 'idle') {
+          dotEl.className = 'dot busy'
+          statusEl.textContent = a.text || '忙碌中…'
+        } else {
+          dotEl.className = 'dot on'
+          statusEl.textContent = '在线 · 空闲'
+        }
+      }
+
+      async function refresh() {
+        try {
+          const { messages } = await plugin.request('chat.history', { limit: 100 }, { timeoutMs: 10000 })
+          for (const m of messages) addMsg(m)
+        } catch {
+          // worker not up yet; the next poll retries
+        }
+      }
+
+      async function pollPresence() {
+        try {
+          renderPresence(await plugin.request('chat.presence', {}, { timeoutMs: 8000 }))
+        } catch {
+          // worker not up yet
+        }
+      }
+
+      async function send() {
+        const text = inputEl.value.trim()
+        if (!text) return
+        sendEl.disabled = true
+        try {
+          const msg = await plugin.request('chat.send', { text }, { timeoutMs: 10000 })
+          addMsg(msg)
+          inputEl.value = ''
+          inputEl.style.height = 'auto'
+          renderPresence({ connected: true, activity: { state: 'thinking', text: 'Muse 正在处理…' } })
+        } catch {
+          // keep the draft so the user can retry
+        } finally {
+          sendEl.disabled = false
+          inputEl.focus()
+        }
+      }
+
+      sendEl.addEventListener('click', send)
+      inputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault()
+          send()
+        }
+      })
+      inputEl.addEventListener('input', () => {
+        inputEl.style.height = 'auto'
+        inputEl.style.height = Math.min(inputEl.scrollHeight, 110) + 'px'
+      })
+      tokenEl.addEventListener('click', () => {
+        const range = document.createRange()
+        range.selectNodeContents(tokenEl)
+        const sel = getSelection()
+        sel.removeAllRanges()
+        sel.addRange(range)
+      })
+
+      try {
+        plugin.on('chat.message', (msg) => addMsg(msg))
+      } catch {
+        // push unavailable; polling below still covers it
+      }
+      try {
+        plugin.on('chat.presence', (p) => renderPresence(p))
+      } catch {
+        // push unavailable; polling below still covers it
+      }
+      try {
+        const info = await plugin.request('chat.info', {}, { timeoutMs: 10000 })
+        tokenEl.textContent = '令牌 ' + info.token
+      } catch {
+        tokenEl.textContent = ''
+      }
+      await refresh()
+      await pollPresence()
+      setInterval(() => {
+        refresh()
+        pollPresence()
+      }, 3000)
+      inputEl.focus()
+    </script>
+  </body>
+</html>
