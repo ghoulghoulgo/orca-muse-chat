@@ -382,9 +382,15 @@
         document.querySelectorAll('.avatar-sm').forEach((i) => (i.src = src))
       }
 
+      let avatarCacheVer = -1
+
       async function applyIdentity(ver, state) {
         state = state || 'idle'
         avatarState = state
+        if (ver !== avatarCacheVer) {
+          avatarCache.clear()
+          avatarCacheVer = ver
+        }
         if (avatarCache.has(state)) {
           setAvatarSrc(avatarCache.get(state))
           lastAvatarVer = ver

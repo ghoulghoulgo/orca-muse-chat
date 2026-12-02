@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.4).
+// Muse Chat worker (v0.3.5).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -244,6 +244,10 @@ function startServer() {
         if (url.pathname === '/identity') {
           const name = String(data.name ?? '').trim().slice(0, 40)
           if (name) state.identity.name = name
+          // Optional per-state avatar: state 'idle' (or absent) replaces the
+          // generic avatar; other states replace avatar-<state>.<ext>.
+          const st = AVATAR_STATES.includes(data.state) ? data.state : 'idle'
+          const stem = st === 'idle' ? 'avatar' : `avatar-${st}`
           const b64 = String(data.avatarPngBase64 ?? '')
           if (b64 && b64.length <= 1400000) {
             try {
@@ -255,10 +259,10 @@ function startServer() {
                 ext = 'jpg'
               }
               for (const e of AVATAR_EXTS) {
-                const p = path.join(DATA_DIR, `avatar.${e}`)
+                const p = path.join(DATA_DIR, `${stem}.${e}`)
                 if (e !== ext && fs.existsSync(p)) fs.rmSync(p)
               }
-              fs.writeFileSync(path.join(DATA_DIR, `avatar.${ext}`), buf)
+              fs.writeFileSync(path.join(DATA_DIR, `${stem}.${ext}`), buf)
               state.identity.avatarVer += 1
             } catch {
               // ignore a bad avatar payload; the name still applies
