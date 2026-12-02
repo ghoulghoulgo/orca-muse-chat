@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.1).
+// Muse Chat worker (v0.4.2).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -43,6 +43,15 @@ const PORT = 8791
 const DATA_DIR = path.join(os.homedir(), '.muse-orca-chat')
 const LOG_FILE = path.join(DATA_DIR, 'messages.jsonl')
 const STATE_FILE = path.join(DATA_DIR, 'state.json')
+const WORKER_LOG = path.join(DATA_DIR, 'worker.log')
+const STARTED_AT = Date.now()
+function wlog(line) {
+  try {
+    fs.appendFileSync(WORKER_LOG, `${new Date().toISOString()} ${line}\n`)
+  } catch {
+    // logging must never take the worker down
+  }
+}
 const TOKEN_FILE = path.join(DATA_DIR, 'token.txt')
 const AVATAR_EXTS = ['gif', 'png', 'jpg', 'webp']
 const AVATAR_STATES = ['idle', 'thinking', 'working', 'researching', 'busy']
@@ -267,6 +276,23 @@ function startServer() {
       const limit = Math.min(Number(url.searchParams.get('limit') || 50) || 50, 500)
       return send(200, { messages: messages.slice(-limit) })
     }
+    if (req.method === 'GET' && url.pathname === '/diag') {
+      let logTail = ''
+      try {
+        logTail = fs.readFileSync(WORKER_LOG, 'utf8').trim().split('\n').slice(-30).join('\n')
+      } catch {
+        // no log yet
+      }
+      return send(200, {
+        ok: true,
+        version: pluginVersion(),
+        startedAt: STARTED_AT,
+        lastUpdate: state.lastUpdate || null,
+        activity: state.activity || null,
+        quota: state.quota || null,
+        log: logTail
+      })
+    }
     if (
       req.method === 'POST' &&
       ['/reply', '/ack', '/status', '/mirror', '/identity', '/quota'].includes(url.pathname)
@@ -386,9 +412,26 @@ function startServer() {
 }
 
 /** @type {import('orca/worker').Activate} */
+let processHooksInstalled = false
+function installProcessHooks() {
+  if (processHooksInstalled) return
+  processHooksInstalled = true
+  process.on('uncaughtException', (e) => {
+    wlog(`uncaughtException: ${e && e.stack ? e.stack.split('\n')[0] : String(e)}`)
+  })
+  process.on('unhandledRejection', (e) => {
+    wlog(`unhandledRejection: ${String(e).slice(0, 300)}`)
+  })
+  process.on('exit', (code) => {
+    wlog(`exit code=${code}`)
+  })
+}
+
 export default async function activate(orca) {
   hostOrca = orca
   orcaRef = orca
+  installProcessHooks()
+  wlog(`start version=${pluginVersion()} pid=${process.pid}`)
   loadAll()
   startServer()
 
@@ -472,16 +515,24 @@ export default async function activate(orca) {
   // (detached HEAD), so fetch + compare + check out the newest v* tag brings
   // it current; Orca then reloads the plugin. A dev-folder install has no
   // .git and reports 'no-repo' so the panel can say so.
-  async function doUpdate() {
+  async function doUpdate(settings = {}) {
     const version = pluginVersion()
+    wlog(`update start from=${version}`)
+    const result = await doUpdateInner(settings, version)
+    wlog(`update result ${JSON.stringify(result).slice(0, 300)}`)
+    return result
+  }
+
+  async function doUpdateInner(settings, version) {
     if (!fs.existsSync(path.join(PLUGIN_DIR, '.git'))) {
       return { ok: false, reason: 'no-repo', version }
     }
-    const run = (args) =>
+    const proxy = String(settings.gitProxy ?? 'http://127.0.0.1:10808').trim()
+    const run = (args, extraCfg = []) =>
       new Promise((resolve) => {
         execFile(
           'git',
-          ['-c', `safe.directory=${PLUGIN_DIR}`, ...args],
+          ['-c', `safe.directory=${PLUGIN_DIR}`, ...extraCfg, ...args],
           { cwd: PLUGIN_DIR, timeout: 90000, windowsHide: true },
           (err, stdout, stderr) =>
             resolve({
@@ -494,7 +545,16 @@ export default async function activate(orca) {
     // Orca installs Git plugins at a version tag (detached HEAD), where
     // `git pull` cannot work. Mirror Orca's own method: fetch tags, then
     // check out the newest v* tag.
-    const fetched = await run(['fetch', '--tags', '--quiet'])
+    let fetched = await run(['fetch', '--tags', '--quiet'])
+    if (fetched.code !== 0 && proxy) {
+      // Direct access failed (e.g. no route to GitHub): retry through the
+      // user's local proxy (plugin setting "gitProxy").
+      wlog(`update fetch direct failed, retrying via proxy ${proxy}`)
+      fetched = await run(
+        ['fetch', '--tags', '--quiet'],
+        ['-c', `http.proxy=${proxy}`, '-c', `https.proxy=${proxy}`]
+      )
+    }
     if (fetched.code !== 0) {
       return { ok: false, reason: 'fetch-failed', version, detail: fetched.err.slice(0, 200) }
     }
@@ -539,7 +599,7 @@ export default async function activate(orca) {
     if (settings.updateNow !== true) return
     updateRunning = true
     try {
-      const r = await doUpdate()
+      const r = await doUpdate(settings)
       state.lastUpdate = { at: Date.now(), ...r }
       saveState()
       pushPresence()
