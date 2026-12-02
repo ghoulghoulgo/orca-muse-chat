@@ -139,6 +139,15 @@
         flex: none;
         margin-top: 2px;
       }
+      .msg a {
+        color: var(--orca-primary, #8f86e8);
+        text-decoration: underline;
+        cursor: pointer;
+        word-break: break-all;
+      }
+      .msg.user a {
+        color: inherit;
+      }
       .chat-img {
         display: block;
         max-width: 100%;
@@ -264,10 +273,38 @@
       let avatarMode = 'both'
       let currentAvatarSrc = 'avatar.png'
 
+      const URL_RE = /(https?:\/\/[^\s<>"'）】。，、；：！？]+)/g
+
+      function linkifyInto(parent, text) {
+        let last = 0
+        for (const m of text.matchAll(URL_RE)) {
+          if (m.index > last) {
+            parent.appendChild(document.createTextNode(text.slice(last, m.index)))
+          }
+          const url = m[1]
+          const a = document.createElement('a')
+          a.textContent = url
+          a.href = url
+          a.addEventListener('click', (e) => {
+            e.preventDefault()
+            try {
+              orca.shell.openExternal(url)
+            } catch {
+              // shell unavailable (browser client); leave the href as-is
+            }
+          })
+          parent.appendChild(a)
+          last = m.index + url.length
+        }
+        if (last < text.length) {
+          parent.appendChild(document.createTextNode(text.slice(last)))
+        }
+      }
+
       function fillContent(div, msg) {
         if (msg.text) {
           const span = document.createElement('span')
-          span.textContent = msg.text
+          linkifyInto(span, msg.text)
           div.appendChild(span)
         }
         if (msg.image) {
