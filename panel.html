@@ -322,19 +322,46 @@
       #attachBar.show {
         display: flex;
       }
-      #attachThumb {
-        width: 40px;
-        height: 40px;
+      #attachBar {
+        flex-wrap: wrap;
+      }
+      .attach-item {
+        position: relative;
+        flex: none;
+        margin: 2px 4px 2px 0;
+      }
+      .attach-item img {
+        width: 46px;
+        height: 46px;
         object-fit: cover;
         border-radius: 6px;
-        flex: none;
+        display: block;
+        cursor: zoom-in;
       }
-      #attachClear {
-        padding: 2px 8px;
-        background: transparent;
-        color: var(--orca-muted-foreground, #9a97a8);
+      .attach-item button {
+        position: absolute;
+        top: -7px;
+        right: -7px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        padding: 0;
+        line-height: 1;
+        font-size: 11px;
+        background: #2c2a3d;
+        color: #eceaf4;
         border: 1px solid var(--orca-border, #37334a);
-        font-weight: 400;
+        cursor: pointer;
+      }
+      .img-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      .img-row .chat-img {
+        max-width: 168px;
+        margin-top: 0;
       }
       .empty {
         color: var(--orca-muted-foreground, #9a97a8);
@@ -403,11 +430,7 @@
       </div>
       <img alt="放大图片" />
     </div>
-    <div id="attachBar">
-      <img id="attachThumb" alt="" />
-      <span id="attachName">图片</span>
-      <button id="attachClear" type="button">✕ 移除</button>
-    </div>
+    <div id="attachBar"></div>
     <footer>
       <textarea id="input" rows="1" placeholder="输入消息，Enter 发送"></textarea>
       <button id="send" type="button">发送</button>
@@ -424,15 +447,12 @@
       const verEl = document.getElementById('verText')
       const avatarEl = document.getElementById('avatar')
       const attachBar = document.getElementById('attachBar')
-      const attachThumb = document.getElementById('attachThumb')
-      const attachName = document.getElementById('attachName')
-      const attachClear = document.getElementById('attachClear')
       const seen = new Set()
       const allMsgs = []
       const imageCache = new Map()
       const avatarCache = new Map()
       let avatarState = 'idle'
-      let pendingImage = null
+      let pendingImages = []
       let lastAvatarVer = -1
       let avatarMode = 'both'
       let currentAvatarSrc = 'avatar.png'
@@ -578,29 +598,40 @@
           linkifyInto(span, msg.text)
           div.appendChild(span)
         }
-        if (msg.image) {
-          const img = document.createElement('img')
-          img.className = 'chat-img'
-          img.alt = '图片'
-          img.title = '点击放大'
-          img.addEventListener('click', () => {
-            if (img.src) openLightbox(img.src, msg.image)
-          })
-          const cached = imageCache.get(msg.image)
-          if (cached) {
-            img.src = cached
-          } else {
-            plugin
-              .request('chat.image.get', { file: msg.image }, { timeoutMs: 20000 })
-              .then((r) => {
-                if (r && r.dataUrl) {
-                  imageCache.set(msg.image, r.dataUrl)
-                  img.src = r.dataUrl
-                }
-              })
-              .catch(() => {})
+        const imgRefs =
+          Array.isArray(msg.images) && msg.images.length
+            ? msg.images
+            : msg.image
+              ? [msg.image]
+              : []
+        if (imgRefs.length) {
+          const row = document.createElement('div')
+          if (imgRefs.length > 1) row.className = 'img-row'
+          for (const ref of imgRefs) {
+            const img = document.createElement('img')
+            img.className = 'chat-img'
+            img.alt = '图片'
+            img.title = '点击放大'
+            img.addEventListener('click', () => {
+              if (img.src) openLightbox(img.src, ref)
+            })
+            const cached = imageCache.get(ref)
+            if (cached) {
+              img.src = cached
+            } else {
+              plugin
+                .request('chat.image.get', { file: ref }, { timeoutMs: 20000 })
+                .then((r) => {
+                  if (r && r.dataUrl) {
+                    imageCache.set(ref, r.dataUrl)
+                    img.src = r.dataUrl
+                  }
+                })
+                .catch(() => {})
+            }
+            row.appendChild(img)
           }
-          div.appendChild(img)
+          div.appendChild(row)
         }
         if (msg.card && msg.card.url) {
           const card = document.createElement('div')
@@ -765,7 +796,7 @@
       // types in over ~2s, then the final linkified rendering replaces it.
       // Backlog/history messages (older than 20s) render instantly.
       function maybeType(msg) {
-        if (msg.from !== 'muse' || msg.receipt || !msg.text || msg.card || msg.openFile || msg.image) return
+        if (msg.from !== 'muse' || msg.receipt || !msg.text || msg.card || msg.openFile || msg.image || msg.images) return
         if (Date.now() - (msg.ts || 0) > 20000) return
         const last = msgsEl.lastElementChild
         if (!last) return
@@ -924,35 +955,57 @@
         return url
       }
 
-      function setPendingImage(dataUrl, name) {
-        pendingImage = { dataUrl }
-        attachThumb.src = dataUrl
-        attachName.textContent =
-          (name || '粘贴的图片') + ' · 约 ' + Math.max(1, Math.round((dataUrl.length * 3) / 4 / 1024)) + ' KB'
-        attachBar.classList.add('show')
+      const MAX_PENDING_IMAGES = 6
+      function renderPendingImages() {
+        attachBar.innerHTML = ''
+        pendingImages.forEach((p, i) => {
+          const wrap = document.createElement('div')
+          wrap.className = 'attach-item'
+          const im = document.createElement('img')
+          im.src = p.dataUrl
+          im.alt = ''
+          im.title = '点击放大'
+          im.addEventListener('click', () => openLightbox(p.dataUrl, null))
+          const x = document.createElement('button')
+          x.type = 'button'
+          x.textContent = '✕'
+          x.title = '移除这张'
+          x.addEventListener('click', () => {
+            pendingImages.splice(i, 1)
+            renderPendingImages()
+          })
+          wrap.appendChild(im)
+          wrap.appendChild(x)
+          attachBar.appendChild(wrap)
+        })
+        attachBar.classList.toggle('show', pendingImages.length > 0)
       }
 
-      function clearPendingImage() {
-        pendingImage = null
-        attachBar.classList.remove('show')
-        attachThumb.src = ''
+      function addPendingImage(dataUrl) {
+        if (pendingImages.length >= MAX_PENDING_IMAGES) return
+        pendingImages.push({ dataUrl })
+        renderPendingImages()
       }
 
-      attachClear.addEventListener('click', clearPendingImage)
+      function clearPendingImages() {
+        pendingImages = []
+        renderPendingImages()
+      }
 
       document.addEventListener('paste', async (e) => {
         const items = (e.clipboardData && e.clipboardData.items) || []
+        let took = false
         for (const it of items) {
           if (it.type && it.type.startsWith('image/')) {
-            e.preventDefault()
+            if (!took) e.preventDefault()
+            took = true
             const f = it.getAsFile()
-            if (!f) return
+            if (!f) continue
             try {
-              setPendingImage(await fileToDataUrl(f), f.name || '粘贴的图片')
+              addPendingImage(await fileToDataUrl(f))
             } catch {
-              // unreadable image; ignore the paste
+              // unreadable image; ignore it
             }
-            return
           }
         }
       })
@@ -973,29 +1026,30 @@
       }
       async function send() {
         const text = inputEl.value.trim()
-        const img = pendingImage
-        if (!text && !img) return
+        const imgs = pendingImages.slice()
+        if (!text && !imgs.length) return
         sendEl.disabled = true
         try {
-          let imageUploadId = null
-          if (img) {
-            imageUploadId =
-              'u' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36)
+          const imageUploadIds = []
+          for (const img of imgs) {
+            const uploadId =
+              'u' + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36)
             const s = img.dataUrl
             const CH = 40000
             for (let i = 0, idx = 0; i < s.length; i += CH, idx++) {
               await plugin.request(
                 'chat.image.chunk',
-                { uploadId: imageUploadId, idx, chunk: s.slice(i, i + CH) },
+                { uploadId, idx, chunk: s.slice(i, i + CH) },
                 { timeoutMs: 15000 }
               )
             }
+            imageUploadIds.push(uploadId)
           }
-          const msg = await plugin.request('chat.send', { text, imageUploadId }, { timeoutMs: 15000 })
+          const msg = await plugin.request('chat.send', { text, imageUploadIds }, { timeoutMs: 15000 })
           addMsg(msg)
           inputEl.value = ''
           inputEl.style.height = 'auto'
-          clearPendingImage()
+          clearPendingImages()
           renderPresence({ connected: true, activity: { state: 'thinking', text: nameEl.textContent + ' 正在处理…' } })
         } catch {
           // keep the draft and the pending image so the user can retry

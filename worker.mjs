@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.15).
+// Muse Chat worker (v0.4.16).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -381,7 +381,7 @@ function startServer() {
           return send(200, { ok: true, identity: state.identity })
         }
         const text = String(data.text ?? '').trim()
-        if (!text && !(url.pathname === '/reply' && (data.card || data.openFile || data.image))) {
+        if (!text && !(url.pathname === '/reply' && (data.card || data.openFile || data.image || data.images))) {
           return send(400, { error: 'empty text' })
         }
         if (url.pathname === '/mirror') {
@@ -407,24 +407,35 @@ function startServer() {
           if (options) extras.options = options
           const openFile = cleanOpenFile(data.openFile)
           if (openFile) extras.openFile = openFile
-          // Muse sends an image (v0.4.11): {base64, ext} -> stored in the
-          // same images/ store as user pastes; the panel renders msg.image.
-          if (data.image && typeof data.image === 'object') {
-            const ext = String(data.image.ext ?? 'png').toLowerCase().replace(/[^a-z]/g, '')
-            const b64 = String(data.image.base64 ?? '')
-            if (['png', 'jpeg', 'jpg', 'gif', 'webp'].includes(ext) && b64) {
-              try {
-                const bytes = Buffer.from(b64, 'base64')
-                if (bytes.length > 0 && bytes.length <= 3500000) {
-                  fs.mkdirSync(IMAGES_DIR, { recursive: true })
-                  const ref = `images/${state.nextId}.${ext === 'jpg' ? 'jpeg' : ext}`
-                  fs.writeFileSync(path.join(DATA_DIR, ref), bytes)
-                  extras.image = ref
-                }
-              } catch {
-                // a bad image payload never blocks the text reply
+          // Muse sends images (v0.4.11 single {base64, ext}; v0.4.16 also
+          // an `images` array, up to 6) -> stored in the same images/ store
+          // as user pastes; the panel renders msg.images (msg.image = first).
+          const imgInputs = []
+          if (data.image && typeof data.image === 'object') imgInputs.push(data.image)
+          if (Array.isArray(data.images)) {
+            for (const im of data.images) if (im && typeof im === 'object') imgInputs.push(im)
+          }
+          const imgRefs = []
+          for (const im of imgInputs.slice(0, 6)) {
+            const ext = String(im.ext ?? 'png').toLowerCase().replace(/[^a-z]/g, '')
+            const b64 = String(im.base64 ?? '')
+            if (!['png', 'jpeg', 'jpg', 'gif', 'webp'].includes(ext) || !b64) continue
+            try {
+              const bytes = Buffer.from(b64, 'base64')
+              if (bytes.length > 0 && bytes.length <= 3500000) {
+                fs.mkdirSync(IMAGES_DIR, { recursive: true })
+                const suffix = imgInputs.length === 1 ? '' : `-${imgRefs.length}`
+                const ref = `images/${state.nextId}${suffix}.${ext === 'jpg' ? 'jpeg' : ext}`
+                fs.writeFileSync(path.join(DATA_DIR, ref), bytes)
+                imgRefs.push(ref)
               }
+            } catch {
+              // a bad image payload never blocks the text reply
             }
+          }
+          if (imgRefs.length) {
+            extras.images = imgRefs
+            extras.image = imgRefs[0]
           }
         }
         const msg = append('muse', text, false, isReceipt ? { receipt: true } : extras)
@@ -481,11 +492,15 @@ export default async function activate(orca) {
     // settings API unavailable; the header no longer shows the token
   }
 
-  orca.panels.handle('chat.send', async ({ text, imageUploadId } = {}) => {
+  orca.panels.handle('chat.send', async ({ text, imageUploadId, imageUploadIds } = {}) => {
     const trimmed = String(text ?? '').trim()
-    let imageRef = null
-    if (imageUploadId) {
-      const key = String(imageUploadId)
+    const upIds = []
+    if (Array.isArray(imageUploadIds)) {
+      for (const u of imageUploadIds) if (u) upIds.push(String(u))
+    }
+    if (imageUploadId) upIds.push(String(imageUploadId))
+    const imgRefs = []
+    for (const key of upIds.slice(0, 6)) {
       const entry = imageChunks.get(key)
       imageChunks.delete(key)
       if (!entry) throw new Error('image upload missing or expired')
@@ -496,11 +511,13 @@ export default async function activate(orca) {
       if (bytes.length === 0 || bytes.length > 3500000) throw new Error('image too large')
       const ext = m[1] === 'jpeg' ? 'jpg' : m[1]
       fs.mkdirSync(IMAGES_DIR, { recursive: true })
-      imageRef = `images/${state.nextId}.${ext}`
-      fs.writeFileSync(path.join(DATA_DIR, imageRef), bytes)
+      const suffix = upIds.length === 1 ? '' : `-${imgRefs.length}`
+      const ref = `images/${state.nextId}${suffix}.${ext}`
+      fs.writeFileSync(path.join(DATA_DIR, ref), bytes)
+      imgRefs.push(ref)
     }
-    if (!trimmed && !imageRef) throw new Error('empty message')
-    const msg = append('user', trimmed, false, imageRef ? { image: imageRef } : {})
+    if (!trimmed && !imgRefs.length) throw new Error('empty message')
+    const msg = append('user', trimmed, false, imgRefs.length ? { images: imgRefs, image: imgRefs[0] } : {})
     setActivity('thinking', `${state.identity.name} 正在处理…`)
     return msg
   })
