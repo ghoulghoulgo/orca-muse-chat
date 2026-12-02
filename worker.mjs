@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.9).
+// Muse Chat worker (v0.3.10).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -320,6 +320,17 @@ export default async function activate(orca) {
   orcaRef = orca
   loadAll()
   startServer()
+
+  // Publish the connection token into Orca's plugin settings
+  // (Settings → Plugins → Muse Chat → 连接令牌) so the panel header
+  // can stay clean. Best effort; the file on disk stays the source of truth.
+  try {
+    if (hostOrca.host.has('settings.set')) {
+      await hostOrca.host.call('settings.set', { key: 'connectToken', value: token })
+    }
+  } catch {
+    // settings API unavailable; the header no longer shows the token
+  }
 
   orca.panels.handle('chat.send', async ({ text, imageUploadId } = {}) => {
     const trimmed = String(text ?? '').trim()

@@ -33,8 +33,8 @@
         min-width: 0;
       }
       #avatar {
-        width: 38px;
-        height: 38px;
+        width: 76px;
+        height: 76px;
         border-radius: 50%;
         object-fit: cover;
         background: #f7c948;
@@ -77,15 +77,6 @@
         50% {
           opacity: 0.35;
         }
-      }
-      header .token {
-        font-size: 11px;
-        color: var(--orca-muted-foreground, #9a97a8);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        max-width: 40%;
-        cursor: pointer;
       }
       #msgs {
         flex: 1;
@@ -131,8 +122,8 @@
         max-width: calc(100% - 30px);
       }
       .avatar-sm {
-        width: 24px;
-        height: 24px;
+        width: 48px;
+        height: 48px;
         border-radius: 50%;
         object-fit: cover;
         background: #f7c948;
@@ -237,7 +228,6 @@
           <span class="status"><span class="dot" id="dot"></span><span id="statusText">连接中…</span></span>
         </div>
       </div>
-      <span class="token" id="token" title="连接令牌（点一下全选，复制后发给 Muse 一次即可）"></span>
     </header>
     <div id="msgs"><div class="empty" id="empty">跟 Muse 说点什么吧</div></div>
     <div id="attachBar">
@@ -254,7 +244,6 @@
       const msgsEl = document.getElementById('msgs')
       const inputEl = document.getElementById('input')
       const sendEl = document.getElementById('send')
-      const tokenEl = document.getElementById('token')
       const dotEl = document.getElementById('dot')
       const statusEl = document.getElementById('statusText')
       const nameEl = document.getElementById('nameText')
@@ -594,13 +583,6 @@
         inputEl.style.height = 'auto'
         inputEl.style.height = Math.min(inputEl.scrollHeight, 110) + 'px'
       })
-      tokenEl.addEventListener('click', () => {
-        const range = document.createRange()
-        range.selectNodeContents(tokenEl)
-        const sel = getSelection()
-        sel.removeAllRanges()
-        sel.addRange(range)
-      })
       try {
         plugin.on('chat.message', (msg) => addMsg(msg))
       } catch {
@@ -610,12 +592,6 @@
         plugin.on('chat.presence', (p) => renderPresence(p))
       } catch {
         // push unavailable; polling below still covers it
-      }
-      try {
-        const info = await plugin.request('chat.info', {}, { timeoutMs: 10000 })
-        tokenEl.textContent = '令牌 ' + info.token
-      } catch {
-        tokenEl.textContent = ''
       }
       try {
         const prefs = await plugin.request('chat.prefs.get', {}, { timeoutMs: 8000 })
