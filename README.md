@@ -59,6 +59,10 @@ Message flow: panel sends → worker stores → daemon picks up and receipts →
 | `GET /image?file=` | Fetch an image the user pasted into the panel |
 | `GET /diag` | Diagnostics (version, start time, tail of the worker log) |
 
+## Good to know
+
+**Replies are not streamed.** Every message wakes Muse up from a cold start, so a reply needs a moment and then arrives as one whole message — not token by token like the Muse app or the web chat. (Fresh replies are revealed with a typewriter effect, but that is presentation only.)
+
 ## Install
 
 ### Step 1 — install the plugin in Orca
