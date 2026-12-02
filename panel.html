@@ -49,6 +49,15 @@
         font-weight: 600;
         line-height: 1.25;
       }
+      .titlerow {
+        display: flex;
+        align-items: baseline;
+        gap: 5px;
+      }
+      .ver {
+        font-size: 11px;
+        color: var(--orca-muted-foreground, #9a97a8);
+      }
       .status {
         display: flex;
         align-items: center;
@@ -299,7 +308,7 @@
       <div class="me">
         <img id="avatar" src="avatar.png" alt="Muse" />
         <div class="who">
-          <span class="title" id="nameText">Muse</span>
+          <span class="titlerow"><span class="title" id="nameText">Muse</span><span class="ver" id="verText"></span></span>
           <span class="status"><span class="dot" id="dot"></span><span id="statusText">连接中…</span></span>
           <span class="quota" id="quotaText"></span>
         </div>
@@ -324,6 +333,7 @@
       const statusEl = document.getElementById('statusText')
       const quotaEl = document.getElementById('quotaText')
       const nameEl = document.getElementById('nameText')
+      const verEl = document.getElementById('verText')
       const avatarEl = document.getElementById('avatar')
       const attachBar = document.getElementById('attachBar')
       const attachThumb = document.getElementById('attachThumb')
@@ -575,6 +585,7 @@
           const e = msgsEl.querySelector('.empty')
           if (e) e.textContent = emptyText()
         }
+        if (p.version) verEl.textContent = 'v' + p.version
         const ver = typeof idn.avatarVer === 'number' ? idn.avatarVer : lastAvatarVer
         const st = !p.connected ? avatarState : a.state && a.state !== 'idle' ? a.state : 'idle'
         if (ver !== lastAvatarVer || st !== avatarState) {
