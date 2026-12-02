@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.18).
+// Muse Chat worker (v0.4.19).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -520,6 +520,15 @@ export default async function activate(orca) {
     const msg = append('user', trimmed, false, imgRefs.length ? { images: imgRefs, image: imgRefs[0] } : {})
     setActivity('thinking', `${state.identity.name} 正在处理…`)
     return msg
+  })
+
+  orca.panels.handle('chat.wake', async () => {
+    // Avatar-click wake: an empty user entry flagged wake:true. It rides the
+    // normal /pending queue, so it wakes Muse like any user message; the
+    // panel never renders it, and Muse answers it with a status push only.
+    const msg = append('user', '', false, { wake: true })
+    wlog(`wake ping id=${msg.id}`)
+    return { ok: true, id: msg.id }
   })
 
   orca.panels.handle('chat.image.chunk', async ({ uploadId, idx, chunk } = {}) => {

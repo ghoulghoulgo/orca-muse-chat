@@ -775,6 +775,7 @@
       }
 
       function renderMsg(msg) {
+        if (msg.wake) return
         if (msg.receipt) {
           const div = document.createElement('div')
           div.className = 'msg receipt'
@@ -802,6 +803,9 @@
           img.className = 'avatar-sm'
           img.src = currentAvatarSrc
           img.alt = ''
+          img.title = '点我唤醒 Muse'
+          img.style.cursor = 'pointer'
+          img.addEventListener('click', wakeMuse)
           row.appendChild(img)
           row.appendChild(bubble)
           msgsEl.appendChild(row)
@@ -964,6 +968,20 @@
           // worker not up yet; the next poll retries
         }
       }
+
+      async function wakeMuse() {
+        statusEl.textContent = '正在唤醒…'
+        try {
+          await plugin.request('chat.wake', {}, { timeoutMs: 10000 })
+        } catch {
+          // worker unreachable; the next presence poll restores the label
+        }
+        setTimeout(pollPresence, 1500)
+      }
+
+      avatarEl.title = '点我唤醒 Muse'
+      avatarEl.style.cursor = 'pointer'
+      avatarEl.addEventListener('click', wakeMuse)
 
       async function pollPresence() {
         try {
