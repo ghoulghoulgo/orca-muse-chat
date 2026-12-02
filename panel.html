@@ -735,6 +735,10 @@
         }
       }
 
+      function clearReceipts() {
+        msgsEl.querySelectorAll('.msg.receipt').forEach((el) => el.remove())
+      }
+
       function renderMsg(msg) {
         if (msg.receipt) {
           const div = document.createElement('div')
@@ -743,6 +747,9 @@
           msgsEl.appendChild(div)
           return
         }
+        // Any newer real message supersedes the pending receipts above it:
+        // the processing line only ever shows under messages still in flight.
+        clearReceipts()
         if (msg.from === 'user') {
           const div = document.createElement('div')
           div.className = 'msg user'

@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.16).
+// Muse Chat worker (v0.4.17).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
