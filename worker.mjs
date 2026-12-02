@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.12).
+// Muse Chat worker (v0.4.13).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -535,6 +535,45 @@ export default async function activate(orca) {
     const ext = path.extname(full).toLowerCase()
     const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
     return { dataUrl: `data:${mime};base64,` + fs.readFileSync(full).toString('base64') }
+  })
+
+  // Copy a stored chat image to the Windows clipboard (v0.4.13).
+  orca.panels.handle('chat.image.copy', async ({ file } = {}) => {
+    const f = String(file || '')
+    if (!/^images\/[\w.-]+$/.test(f)) return { ok: false, error: 'bad file' }
+    const full = path.join(DATA_DIR, f)
+    if (!full.startsWith(DATA_DIR) || !fs.existsSync(full)) return { ok: false, error: 'not found' }
+    const psPath = full.replace(/'/g, "''")
+    const ps = `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile('${psPath}'); [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()`
+    try {
+      await new Promise((resolve, reject) => {
+        execFile('powershell.exe', ['-NoProfile', '-STA', '-Command', ps], (err) =>
+          err ? reject(err) : resolve()
+        )
+      })
+      wlog(`imageCopy ok: ${f}`)
+      return { ok: true }
+    } catch (e) {
+      wlog(`imageCopy failed: ${f} :: ${String(e).slice(0, 200)}`)
+      return { ok: false, error: 'copy failed' }
+    }
+  })
+
+  // Save a stored chat image into the user's Downloads folder (v0.4.13).
+  orca.panels.handle('chat.image.save', async ({ file } = {}) => {
+    const f = String(file || '')
+    if (!/^images\/[\w.-]+$/.test(f)) return { ok: false, error: 'bad file' }
+    const full = path.join(DATA_DIR, f)
+    if (!full.startsWith(DATA_DIR) || !fs.existsSync(full)) return { ok: false, error: 'not found' }
+    const dest = path.join(os.homedir(), 'Downloads', 'muse-chat-' + path.basename(f))
+    try {
+      fs.copyFileSync(full, dest)
+      wlog(`imageSave ok: ${dest}`)
+      return { ok: true, path: dest }
+    } catch (e) {
+      wlog(`imageSave failed: ${f} :: ${String(e).slice(0, 200)}`)
+      return { ok: false, error: 'save failed' }
+    }
   })
 
   orca.panels.handle('chat.history', async ({ limit } = {}) => {

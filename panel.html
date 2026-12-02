@@ -178,9 +178,29 @@
       }
       #lightbox img {
         max-width: 96%;
-        max-height: 96%;
+        max-height: 92%;
         object-fit: contain;
         border-radius: 6px;
+      }
+      #lb-bar {
+        position: absolute;
+        top: 10px;
+        right: 12px;
+        display: flex;
+        gap: 6px;
+        z-index: 1000;
+      }
+      #lb-bar button {
+        background: var(--orca-surface, #262238);
+        color: var(--orca-text, #eee);
+        border: 1px solid var(--orca-border, #37334a);
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      #lb-bar button:hover {
+        border-color: var(--orca-primary, #8f86e8);
       }
       .card {
         display: flex;
@@ -372,7 +392,17 @@
       </div>
     </header>
     <div id="msgs"><div class="empty" id="empty">跟 Muse 说点什么吧</div></div>
-    <div id="lightbox"><img alt="放大图片" /></div>
+    <div id="lightbox">
+      <div id="lb-bar">
+        <button id="lb-out" title="缩小">−</button>
+        <button id="lb-pct" title="重置缩放">100%</button>
+        <button id="lb-in" title="放大">＋</button>
+        <button id="lb-copy">复制</button>
+        <button id="lb-save">保存</button>
+        <button id="lb-close" title="关闭">✕</button>
+      </div>
+      <img alt="放大图片" />
+    </div>
     <div id="attachBar">
       <img id="attachThumb" alt="" />
       <span id="attachName">图片</span>
@@ -437,16 +467,107 @@
 
       const lightbox = document.getElementById('lightbox')
       const lightboxImg = lightbox.querySelector('img')
-      function openLightbox(src) {
+      const lbPct = document.getElementById('lb-pct')
+      const lbCopy = document.getElementById('lb-copy')
+      const lbSave = document.getElementById('lb-save')
+      let lbScale = 1
+      let lbTx = 0
+      let lbTy = 0
+      let lbFile = null
+      function lbApply() {
+        lightboxImg.style.transform = `translate(${lbTx}px, ${lbTy}px) scale(${lbScale})`
+        lbPct.textContent = Math.round(lbScale * 100) + '%'
+        lightboxImg.style.cursor = lbScale > 1 ? 'grab' : 'zoom-out'
+      }
+      function lbReset() {
+        lbScale = 1
+        lbTx = 0
+        lbTy = 0
+        lbApply()
+      }
+      function openLightbox(src, file) {
         if (!src) return
+        lbFile = file || null
         lightboxImg.src = src
+        lbReset()
         lightbox.classList.add('open')
       }
       function closeLightbox() {
         lightbox.classList.remove('open')
         lightboxImg.removeAttribute('src')
+        lbFile = null
       }
-      lightbox.addEventListener('click', closeLightbox)
+      function lbZoom(factor) {
+        lbScale = Math.min(6, Math.max(0.2, lbScale * factor))
+        if (lbScale <= 1) {
+          lbTx = 0
+          lbTy = 0
+        }
+        lbApply()
+      }
+      lightbox.addEventListener('click', (e) => {
+        if (e.target === lightbox) closeLightbox()
+      })
+      lightbox.addEventListener(
+        'wheel',
+        (e) => {
+          e.preventDefault()
+          lbZoom(e.deltaY < 0 ? 1.15 : 1 / 1.15)
+        },
+        { passive: false }
+      )
+      lightboxImg.addEventListener('dblclick', () => {
+        if (lbScale > 1) lbReset()
+        else {
+          lbScale = 2.5
+          lbApply()
+        }
+      })
+      let lbDrag = null
+      lightboxImg.addEventListener('pointerdown', (e) => {
+        if (lbScale <= 1) return
+        lbDrag = { x: e.clientX - lbTx, y: e.clientY - lbTy }
+        lightboxImg.setPointerCapture(e.pointerId)
+      })
+      lightboxImg.addEventListener('pointermove', (e) => {
+        if (!lbDrag) return
+        lbTx = e.clientX - lbDrag.x
+        lbTy = e.clientY - lbDrag.y
+        lbApply()
+      })
+      lightboxImg.addEventListener('pointerup', () => {
+        lbDrag = null
+      })
+      document.getElementById('lb-in').addEventListener('click', () => lbZoom(1.3))
+      document.getElementById('lb-out').addEventListener('click', () => lbZoom(1 / 1.3))
+      lbPct.addEventListener('click', lbReset)
+      document.getElementById('lb-close').addEventListener('click', closeLightbox)
+      function lbFeedback(btn, ok, okText) {
+        const old = btn.dataset.label || btn.textContent
+        btn.dataset.label = old
+        btn.textContent = ok ? okText : '失败'
+        setTimeout(() => {
+          btn.textContent = old
+        }, 1600)
+      }
+      lbCopy.addEventListener('click', async () => {
+        if (!lbFile) return
+        try {
+          const r = await plugin.request('chat.image.copy', { file: lbFile }, { timeoutMs: 20000 })
+          lbFeedback(lbCopy, !!(r && r.ok), '已复制')
+        } catch {
+          lbFeedback(lbCopy, false, '')
+        }
+      })
+      lbSave.addEventListener('click', async () => {
+        if (!lbFile) return
+        try {
+          const r = await plugin.request('chat.image.save', { file: lbFile }, { timeoutMs: 20000 })
+          lbFeedback(lbSave, !!(r && r.ok), '已存下载夹')
+        } catch {
+          lbFeedback(lbSave, false, '')
+        }
+      })
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && lightbox.classList.contains('open')) closeLightbox()
       })
@@ -463,7 +584,7 @@
           img.alt = '图片'
           img.title = '点击放大'
           img.addEventListener('click', () => {
-            if (img.src) openLightbox(img.src)
+            if (img.src) openLightbox(img.src, msg.image)
           })
           const cached = imageCache.get(msg.image)
           if (cached) {
