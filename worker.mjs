@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.13).
+// Muse Chat worker (v0.4.0).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -140,6 +140,46 @@ function append(from, text, mirror = false, extra = {}) {
   return msg
 }
 
+function cleanCard(c) {
+  if (!c || typeof c !== 'object') return null
+  const url = String(c.url ?? '').trim()
+  if (!/^https?:\/\//i.test(url)) return null
+  const card = {
+    url: url.slice(0, 500),
+    title: String(c.title ?? '').trim().slice(0, 120),
+    desc: String(c.desc ?? '').trim().slice(0, 300)
+  }
+  const imageUrl = String(c.imageUrl ?? '').trim()
+  if (/^https?:\/\//i.test(imageUrl)) card.imageUrl = imageUrl.slice(0, 500)
+  return card
+}
+
+function cleanOptions(o) {
+  if (!Array.isArray(o)) return null
+  const list = o
+    .map((x) => String(x ?? '').trim().slice(0, 60))
+    .filter(Boolean)
+    .slice(0, 6)
+  return list.length ? list : null
+}
+
+async function fetchImageDataUrl(url) {
+  try {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 6000)
+    const res = await fetch(url, { signal: ctrl.signal, redirect: 'follow' })
+    clearTimeout(timer)
+    if (!res.ok) return undefined
+    const type = String(res.headers.get('content-type') || '').split(';')[0].trim()
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(type)) return undefined
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (!buf.length || buf.length > 150 * 1024) return undefined
+    return `data:${type};base64,${buf.toString('base64')}`
+  } catch {
+    return undefined
+  }
+}
+
 function pluginVersion() {
   try {
     return JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'orca-plugin.json'), 'utf8')).version || ''
@@ -236,7 +276,7 @@ function startServer() {
         body += chunk
         if (body.length > 2 * 1024 * 1024) req.destroy()
       })
-      req.on('end', () => {
+      req.on('end', async () => {
         let data = {}
         try {
           data = JSON.parse(body || '{}')
@@ -301,7 +341,9 @@ function startServer() {
           return send(200, { ok: true, identity: state.identity })
         }
         const text = String(data.text ?? '').trim()
-        if (!text) return send(400, { error: 'empty text' })
+        if (!text && !(url.pathname === '/reply' && data.card)) {
+          return send(400, { error: 'empty text' })
+        }
         if (url.pathname === '/mirror') {
           const from = data.from === 'user' ? 'user' : 'muse'
           const msg = append(from, text, true)
@@ -310,7 +352,21 @@ function startServer() {
         }
         // /reply
         const isReceipt = data.receipt === true
-        const msg = append('muse', text, false, isReceipt ? { receipt: true } : {})
+        const extras = {}
+        if (!isReceipt) {
+          const card = cleanCard(data.card)
+          if (card) {
+            if (card.imageUrl) {
+              const dataUrl = await fetchImageDataUrl(card.imageUrl)
+              if (dataUrl) card.image = dataUrl
+              delete card.imageUrl
+            }
+            extras.card = card
+          }
+          const options = cleanOptions(data.options)
+          if (options) extras.options = options
+        }
+        const msg = append('muse', text, false, isReceipt ? { receipt: true } : extras)
         pushMessage(msg)
         if (!isReceipt) setActivity('idle', '')
         return send(200, { ok: true, message: msg })
