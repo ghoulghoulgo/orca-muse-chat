@@ -516,7 +516,39 @@
         const empty = msgsEl.querySelector('.empty')
         if (empty) empty.remove()
         renderMsg(msg)
+        maybeType(msg)
         msgsEl.scrollTop = msgsEl.scrollHeight
+      }
+
+      // Typewriter reveal for freshly arrived Muse replies: plain text
+      // types in over ~2s, then the final linkified rendering replaces it.
+      // Backlog/history messages (older than 20s) render instantly.
+      function maybeType(msg) {
+        if (msg.from !== 'muse' || msg.receipt || !msg.text || msg.card) return
+        if (Date.now() - (msg.ts || 0) > 20000) return
+        const last = msgsEl.lastElementChild
+        if (!last) return
+        const bubble = last.classList.contains('msg')
+          ? last
+          : last.querySelector('.msg.muse')
+        if (!bubble) return
+        const span = bubble.querySelector('span')
+        if (!span) return
+        const full = msg.text
+        const step = Math.max(2, Math.ceil(full.length / 90))
+        let i = 0
+        span.textContent = ''
+        const timer = setInterval(() => {
+          i = Math.min(full.length, i + step)
+          span.textContent = full.slice(0, i)
+          msgsEl.scrollTop = msgsEl.scrollHeight
+          if (i >= full.length) {
+            clearInterval(timer)
+            span.innerHTML = ''
+            linkifyInto(span, full)
+            msgsEl.scrollTop = msgsEl.scrollHeight
+          }
+        }, 24)
       }
 
       function applyAvatarMode() {
