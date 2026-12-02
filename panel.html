@@ -78,13 +78,24 @@
           opacity: 0.35;
         }
       }
+      header select {
+        font: inherit;
+        font-size: 11px;
+        color: var(--orca-muted-foreground, #9a97a8);
+        background: transparent;
+        border: 1px solid var(--orca-border, #37334a);
+        border-radius: 6px;
+        padding: 2px 3px;
+        flex: none;
+        cursor: pointer;
+      }
       header .token {
         font-size: 11px;
         color: var(--orca-muted-foreground, #9a97a8);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        max-width: 40%;
+        max-width: 16%;
         cursor: pointer;
       }
       #msgs {
@@ -119,6 +130,25 @@
         color: var(--orca-muted-foreground, #9a97a8);
         font-size: 11px;
         padding: 1px 8px;
+      }
+      .row {
+        display: flex;
+        gap: 6px;
+        align-items: flex-start;
+        align-self: flex-start;
+        max-width: 94%;
+      }
+      .row .msg {
+        max-width: calc(100% - 30px);
+      }
+      .avatar-sm {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        object-fit: cover;
+        background: #f7c948;
+        flex: none;
+        margin-top: 2px;
       }
       .empty {
         color: var(--orca-muted-foreground, #9a97a8);
@@ -173,6 +203,12 @@
           <span class="status"><span class="dot" id="dot"></span><span id="statusText">连接中…</span></span>
         </div>
       </div>
+      <select id="avatarMode" title="头像显示位置">
+        <option value="both">头像：两处</option>
+        <option value="header">头像：顶部</option>
+        <option value="inline">头像：对话里</option>
+        <option value="off">头像：关</option>
+      </select>
       <span class="token" id="token" title="连接令牌（点一下全选，复制后发给 Muse 一次即可）"></span>
     </header>
     <div id="msgs"><div class="empty" id="empty">跟 Muse 说点什么吧</div></div>
@@ -183,7 +219,6 @@
     <script type="module">
       const plugin = orca.plugin
       const msgsEl = document.getElementById('msgs')
-      const emptyEl = document.getElementById('empty')
       const inputEl = document.getElementById('input')
       const sendEl = document.getElementById('send')
       const tokenEl = document.getElementById('token')
@@ -191,26 +226,90 @@
       const statusEl = document.getElementById('statusText')
       const nameEl = document.getElementById('nameText')
       const avatarEl = document.getElementById('avatar')
+      const modeEl = document.getElementById('avatarMode')
       const seen = new Set()
+      const allMsgs = []
       let lastAvatarVer = -1
+      let avatarMode = 'both'
+      let currentAvatarSrc = 'avatar.png'
+
+      function renderMsg(msg) {
+        if (msg.receipt) {
+          const div = document.createElement('div')
+          div.className = 'msg receipt'
+          div.textContent = msg.text
+          msgsEl.appendChild(div)
+          return
+        }
+        if (msg.from === 'user') {
+          const div = document.createElement('div')
+          div.className = 'msg user'
+          div.textContent = msg.text
+          msgsEl.appendChild(div)
+          return
+        }
+        const bubble = document.createElement('div')
+        bubble.className = 'msg muse'
+        bubble.textContent = msg.text
+        if (avatarMode === 'both' || avatarMode === 'inline') {
+          const row = document.createElement('div')
+          row.className = 'row'
+          const img = document.createElement('img')
+          img.className = 'avatar-sm'
+          img.src = currentAvatarSrc
+          img.alt = ''
+          row.appendChild(img)
+          row.appendChild(bubble)
+          msgsEl.appendChild(row)
+        } else {
+          msgsEl.appendChild(bubble)
+        }
+      }
+
+      function renderAll() {
+        msgsEl.innerHTML = ''
+        if (allMsgs.length === 0) {
+          const div = document.createElement('div')
+          div.className = 'empty'
+          div.textContent = '跟 Muse 说点什么吧'
+          msgsEl.appendChild(div)
+          return
+        }
+        for (const m of allMsgs) renderMsg(m)
+        msgsEl.scrollTop = msgsEl.scrollHeight
+      }
 
       function addMsg(msg) {
         if (!msg || seen.has(msg.id)) return
         seen.add(msg.id)
-        emptyEl?.remove()
-        const div = document.createElement('div')
-        div.className =
-          'msg ' + (msg.receipt ? 'receipt' : msg.from === 'user' ? 'user' : 'muse')
-        div.textContent = msg.text
-        msgsEl.appendChild(div)
+        allMsgs.push(msg)
+        const empty = msgsEl.querySelector('.empty')
+        if (empty) empty.remove()
+        renderMsg(msg)
         msgsEl.scrollTop = msgsEl.scrollHeight
+      }
+
+      function applyAvatarMode(save) {
+        avatarEl.style.display =
+          avatarMode === 'both' || avatarMode === 'header' ? '' : 'none'
+        modeEl.value = avatarMode
+        renderAll()
+        if (save) {
+          plugin.request('chat.prefs.set', { avatarMode }, { timeoutMs: 8000 }).catch(() => {})
+        }
       }
 
       async function applyIdentity(ver) {
         try {
           const idn = await plugin.request('chat.identity', {}, { timeoutMs: 8000 })
           if (idn.name) nameEl.textContent = idn.name
-          if (idn.avatarDataUrl) avatarEl.src = idn.avatarDataUrl
+          if (idn.avatarDataUrl) {
+            currentAvatarSrc = idn.avatarDataUrl
+            avatarEl.src = currentAvatarSrc
+            document
+              .querySelectorAll('.avatar-sm')
+              .forEach((i) => (i.src = currentAvatarSrc))
+          }
           lastAvatarVer = ver
         } catch {
           // keep the current name/avatar; retried on the next change
@@ -290,6 +389,10 @@
         sel.removeAllRanges()
         sel.addRange(range)
       })
+      modeEl.addEventListener('change', () => {
+        avatarMode = modeEl.value
+        applyAvatarMode(true)
+      })
 
       try {
         plugin.on('chat.message', (msg) => addMsg(msg))
@@ -307,6 +410,13 @@
       } catch {
         tokenEl.textContent = ''
       }
+      try {
+        const prefs = await plugin.request('chat.prefs.get', {}, { timeoutMs: 8000 })
+        if (prefs && prefs.avatarMode) avatarMode = prefs.avatarMode
+      } catch {
+        // default 'both'
+      }
+      applyAvatarMode(false)
       await refresh()
       await pollPresence()
       setInterval(() => {

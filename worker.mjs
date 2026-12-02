@@ -48,7 +48,8 @@ let state = {
   nextId: 1,
   museCursor: 0,
   activity: { state: 'idle', text: '', at: 0 },
-  identity: { name: 'Muse', avatarVer: 0 }
+  identity: { name: 'Muse', avatarVer: 0 },
+  prefs: { avatarMode: 'both' }
 }
 let lastMuseSeen = 0
 let server = null
@@ -72,6 +73,7 @@ function loadAll() {
   }
   if (!state.activity) state.activity = { state: 'idle', text: '', at: 0 }
   if (!state.identity) state.identity = { name: 'Muse', avatarVer: 0 }
+  if (!state.prefs) state.prefs = { avatarMode: 'both' }
   if (fs.existsSync(LOG_FILE)) {
     messages = fs
       .readFileSync(LOG_FILE, 'utf8')
@@ -263,6 +265,18 @@ export default async function activate(orca) {
   orca.panels.handle('chat.info', async () => ({ token, port: PORT }))
 
   orca.panels.handle('chat.presence', async () => presence())
+
+  orca.panels.handle('chat.prefs.get', async () => state.prefs || { avatarMode: 'both' })
+
+  orca.panels.handle('chat.prefs.set', async ({ avatarMode } = {}) => {
+    const allowed = ['both', 'header', 'inline', 'off']
+    if (!state.prefs) state.prefs = { avatarMode: 'both' }
+    if (allowed.includes(avatarMode)) {
+      state.prefs.avatarMode = avatarMode
+      saveState()
+    }
+    return state.prefs
+  })
 
   orca.panels.handle('chat.identity', async () => {
     let avatarDataUrl = null
