@@ -161,6 +161,26 @@
         max-height: 240px;
         border-radius: 6px;
         margin-top: 4px;
+        cursor: zoom-in;
+      }
+      #lightbox {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.88);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 999;
+        cursor: zoom-out;
+      }
+      #lightbox.open {
+        display: flex;
+      }
+      #lightbox img {
+        max-width: 96%;
+        max-height: 96%;
+        object-fit: contain;
+        border-radius: 6px;
       }
       .card {
         display: flex;
@@ -352,6 +372,7 @@
       </div>
     </header>
     <div id="msgs"><div class="empty" id="empty">跟 Muse 说点什么吧</div></div>
+    <div id="lightbox"><img alt="放大图片" /></div>
     <div id="attachBar">
       <img id="attachThumb" alt="" />
       <span id="attachName">图片</span>
@@ -414,6 +435,22 @@
         }
       }
 
+      const lightbox = document.getElementById('lightbox')
+      const lightboxImg = lightbox.querySelector('img')
+      function openLightbox(src) {
+        if (!src) return
+        lightboxImg.src = src
+        lightbox.classList.add('open')
+      }
+      function closeLightbox() {
+        lightbox.classList.remove('open')
+        lightboxImg.removeAttribute('src')
+      }
+      lightbox.addEventListener('click', closeLightbox)
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && lightbox.classList.contains('open')) closeLightbox()
+      })
+
       function fillContent(div, msg) {
         if (msg.text) {
           const span = document.createElement('span')
@@ -424,6 +461,10 @@
           const img = document.createElement('img')
           img.className = 'chat-img'
           img.alt = '图片'
+          img.title = '点击放大'
+          img.addEventListener('click', () => {
+            if (img.src) openLightbox(img.src)
+          })
           const cached = imageCache.get(msg.image)
           if (cached) {
             img.src = cached
