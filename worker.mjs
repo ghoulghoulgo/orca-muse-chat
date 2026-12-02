@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.11).
+// Muse Chat worker (v0.3.12).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -397,10 +397,10 @@ export default async function activate(orca) {
 
   orca.panels.handle('chat.presence', async () => presence())
 
-  // Self-update for Git installs: the installed plugin folder is a checkout
-  // of the plugin repo, so fetch + compare + pull brings it current; Orca
-  // then reloads the plugin. A dev-folder install has no .git and reports
-  // 'no-repo' so the panel can say so.
+  // Self-update for Git installs: Orca installs the plugin at a version tag
+  // (detached HEAD), so fetch + compare + check out the newest v* tag brings
+  // it current; Orca then reloads the plugin. A dev-folder install has no
+  // .git and reports 'no-repo' so the panel can say so.
   async function doUpdate() {
     const version = pluginVersion()
     if (!fs.existsSync(path.join(PLUGIN_DIR, '.git'))) {
@@ -408,31 +408,43 @@ export default async function activate(orca) {
     }
     const run = (args) =>
       new Promise((resolve) => {
-        execFile('git', args, { cwd: PLUGIN_DIR, timeout: 90000, windowsHide: true }, (err, stdout, stderr) =>
-          resolve({
-            code: err ? 1 : 0,
-            out: String(stdout || '').trim(),
-            err: String(stderr || '').trim()
-          })
+        execFile(
+          'git',
+          ['-c', `safe.directory=${PLUGIN_DIR}`, ...args],
+          { cwd: PLUGIN_DIR, timeout: 90000, windowsHide: true },
+          (err, stdout, stderr) =>
+            resolve({
+              code: err ? 1 : 0,
+              out: String(stdout || '').trim(),
+              err: String(stderr || '').trim()
+            })
         )
       })
-    const head = await run(['rev-parse', 'HEAD'])
-    if (head.code !== 0) return { ok: false, reason: 'git-failed', version, detail: head.err.slice(0, 200) }
-    const fetched = await run(['fetch', '--quiet'])
+    // Orca installs Git plugins at a version tag (detached HEAD), where
+    // `git pull` cannot work. Mirror Orca's own method: fetch tags, then
+    // check out the newest v* tag.
+    const fetched = await run(['fetch', '--tags', '--quiet'])
     if (fetched.code !== 0) {
       return { ok: false, reason: 'fetch-failed', version, detail: fetched.err.slice(0, 200) }
     }
-    let upstream = await run(['rev-parse', '@{u}'])
-    if (upstream.code !== 0) upstream = await run(['rev-parse', 'origin/main'])
-    if (upstream.code !== 0) {
-      return { ok: false, reason: 'no-upstream', version, detail: upstream.err.slice(0, 200) }
+    const tags = await run(['tag', '--list', 'v*', '--sort=-v:refname'])
+    const latest = (tags.out || '')
+      .split('\n')
+      .map((t) => t.trim())
+      .filter(Boolean)[0]
+    if (!latest) return { ok: false, reason: 'no-tags', version }
+    const head = await run(['rev-parse', 'HEAD'])
+    if (head.code !== 0) return { ok: false, reason: 'git-failed', version, detail: head.err.slice(0, 200) }
+    const target = await run(['rev-parse', `${latest}^{commit}`])
+    if (target.code !== 0) {
+      return { ok: false, reason: 'tag-failed', version, detail: target.err.slice(0, 200) }
     }
-    if (upstream.out && upstream.out === head.out) {
+    if (target.out && target.out === head.out) {
       return { ok: true, upToDate: true, version }
     }
-    const pulled = await run(['pull', '--ff-only'])
-    if (pulled.code !== 0) {
-      return { ok: false, reason: 'pull-failed', version, detail: pulled.err.slice(0, 200) }
+    const checked = await run(['checkout', '--quiet', latest])
+    if (checked.code !== 0) {
+      return { ok: false, reason: 'checkout-failed', version, detail: checked.err.slice(0, 200) }
     }
     return { ok: true, updated: true, version: pluginVersion() }
   }
