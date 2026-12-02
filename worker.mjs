@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.2).
+// Muse Chat worker (v0.4.3).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -602,11 +602,11 @@ export default async function activate(orca) {
       const r = await doUpdate(settings)
       state.lastUpdate = { at: Date.now(), ...r }
       saveState()
-      pushPresence()
+      postPresence()
     } catch (err) {
       state.lastUpdate = { at: Date.now(), ok: false, reason: 'error', detail: String(err).slice(0, 200) }
       saveState()
-      pushPresence()
+      postPresence()
     } finally {
       try {
         if (hostOrca && hostOrca.host && hostOrca.host.has('settings.set')) {
