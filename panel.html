@@ -1152,12 +1152,25 @@
       function recreateInput() {
         if (composing) return
         const old = inputEl
+        const selStart = old.selectionStart
+        const selEnd = old.selectionEnd
         const fresh = old.cloneNode()
         fresh.value = old.value
         old.replaceWith(fresh)
         inputEl = fresh
         bindInput(fresh)
         fresh.focus()
+        // The cloned textarea starts with its caret at position 0; put the
+        // caret back where the user left it (normally at the end of the
+        // draft they were typing).
+        try {
+          const len = fresh.value.length
+          const s = selStart == null ? len : Math.min(selStart, len)
+          const e = selEnd == null ? s : Math.min(selEnd, len)
+          fresh.setSelectionRange(s, e)
+        } catch {
+          // selection restore is best-effort
+        }
       }
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) setTimeout(recreateInput, 60)
