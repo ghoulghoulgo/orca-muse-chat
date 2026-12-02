@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.12).
+// Muse Chat worker (v0.3.13).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -82,7 +82,8 @@ let state = {
   activity: { state: 'idle', text: '', at: 0 },
   identity: { name: 'Muse', avatarVer: 0 },
   prefs: { avatarMode: 'both' },
-  lastUpdate: null
+  lastUpdate: null,
+  quota: null
 }
 let lastMuseSeen = 0
 let server = null
@@ -155,7 +156,8 @@ function presence() {
     activity: state.activity || { state: 'idle', text: '', at: 0 },
     identity: state.identity || { name: 'Muse', avatarVer: 0 },
     version: pluginVersion(),
-    lastUpdate: state.lastUpdate || null
+    lastUpdate: state.lastUpdate || null,
+    quota: state.quota || null
   }
 }
 
@@ -227,7 +229,7 @@ function startServer() {
     }
     if (
       req.method === 'POST' &&
-      ['/reply', '/ack', '/status', '/mirror', '/identity'].includes(url.pathname)
+      ['/reply', '/ack', '/status', '/mirror', '/identity', '/quota'].includes(url.pathname)
     ) {
       let body = ''
       req.on('data', (chunk) => {
@@ -253,6 +255,19 @@ function startServer() {
           const s = allowed.includes(data.state) ? data.state : 'busy'
           setActivity(s, String(data.text ?? '').slice(0, 120))
           return send(200, { ok: true, activity: state.activity })
+        }
+        if (url.pathname === '/quota') {
+          // Muse's side pushes a quota snapshot (weekly usage of the Muse
+          // subscription) for display in the panel header.
+          const usedPct = Number.isFinite(data.usedPct) ? data.usedPct : null
+          state.quota = {
+            usedPct,
+            resetsText: String(data.resetsText ?? '').slice(0, 40),
+            at: Date.now()
+          }
+          saveState()
+          postPresence()
+          return send(200, { ok: true, quota: state.quota })
         }
         if (url.pathname === '/identity') {
           const name = String(data.name ?? '').trim().slice(0, 40)
