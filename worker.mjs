@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.3).
+// Muse Chat worker (v0.4.4).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -28,7 +28,6 @@
 // (Muse's side polls /pending every few seconds), so the panel can show
 // whether Muse is connected, plus the activity Muse last reported.
 
-import { execFile } from 'node:child_process'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -510,116 +509,6 @@ export default async function activate(orca) {
   orca.panels.handle('chat.info', async () => ({ token, port: PORT }))
 
   orca.panels.handle('chat.presence', async () => presence())
-
-  // Self-update for Git installs: Orca installs the plugin at a version tag
-  // (detached HEAD), so fetch + compare + check out the newest v* tag brings
-  // it current; Orca then reloads the plugin. A dev-folder install has no
-  // .git and reports 'no-repo' so the panel can say so.
-  async function doUpdate(settings = {}) {
-    const version = pluginVersion()
-    wlog(`update start from=${version}`)
-    const result = await doUpdateInner(settings, version)
-    wlog(`update result ${JSON.stringify(result).slice(0, 300)}`)
-    return result
-  }
-
-  async function doUpdateInner(settings, version) {
-    if (!fs.existsSync(path.join(PLUGIN_DIR, '.git'))) {
-      return { ok: false, reason: 'no-repo', version }
-    }
-    const proxy = String(settings.gitProxy ?? 'http://127.0.0.1:10808').trim()
-    const run = (args, extraCfg = []) =>
-      new Promise((resolve) => {
-        execFile(
-          'git',
-          ['-c', `safe.directory=${PLUGIN_DIR}`, ...extraCfg, ...args],
-          { cwd: PLUGIN_DIR, timeout: 90000, windowsHide: true },
-          (err, stdout, stderr) =>
-            resolve({
-              code: err ? 1 : 0,
-              out: String(stdout || '').trim(),
-              err: String(stderr || '').trim()
-            })
-        )
-      })
-    // Orca installs Git plugins at a version tag (detached HEAD), where
-    // `git pull` cannot work. Mirror Orca's own method: fetch tags, then
-    // check out the newest v* tag.
-    let fetched = await run(['fetch', '--tags', '--quiet'])
-    if (fetched.code !== 0 && proxy) {
-      // Direct access failed (e.g. no route to GitHub): retry through the
-      // user's local proxy (plugin setting "gitProxy").
-      wlog(`update fetch direct failed, retrying via proxy ${proxy}`)
-      fetched = await run(
-        ['fetch', '--tags', '--quiet'],
-        ['-c', `http.proxy=${proxy}`, '-c', `https.proxy=${proxy}`]
-      )
-    }
-    if (fetched.code !== 0) {
-      return { ok: false, reason: 'fetch-failed', version, detail: fetched.err.slice(0, 200) }
-    }
-    const tags = await run(['tag', '--list', 'v*', '--sort=-v:refname'])
-    const latest = (tags.out || '')
-      .split('\n')
-      .map((t) => t.trim())
-      .filter(Boolean)[0]
-    if (!latest) return { ok: false, reason: 'no-tags', version }
-    const head = await run(['rev-parse', 'HEAD'])
-    if (head.code !== 0) return { ok: false, reason: 'git-failed', version, detail: head.err.slice(0, 200) }
-    const target = await run(['rev-parse', `${latest}^{commit}`])
-    if (target.code !== 0) {
-      return { ok: false, reason: 'tag-failed', version, detail: target.err.slice(0, 200) }
-    }
-    if (target.out && target.out === head.out) {
-      return { ok: true, upToDate: true, version }
-    }
-    const checked = await run(['checkout', '--quiet', latest])
-    if (checked.code !== 0) {
-      return { ok: false, reason: 'checkout-failed', version, detail: checked.err.slice(0, 200) }
-    }
-    return { ok: true, updated: true, version: pluginVersion() }
-  }
-  orca.panels.handle('chat.update', async () => doUpdate())
-
-  // The "检查并安装更新" toggle in Orca's plugin settings: when the user
-  // flips it on, run the update, record the result for the panel's status
-  // line, and flip the switch back off.
-  let updateRunning = false
-  async function checkUpdateSwitch() {
-    if (updateRunning) return
-    let settings = {}
-    try {
-      if (hostOrca && hostOrca.host && hostOrca.host.has('settings.get')) {
-        const r = await hostOrca.host.call('settings.get', {})
-        settings = (r && r.settings) || {}
-      }
-    } catch {
-      return
-    }
-    if (settings.updateNow !== true) return
-    updateRunning = true
-    try {
-      const r = await doUpdate(settings)
-      state.lastUpdate = { at: Date.now(), ...r }
-      saveState()
-      postPresence()
-    } catch (err) {
-      state.lastUpdate = { at: Date.now(), ok: false, reason: 'error', detail: String(err).slice(0, 200) }
-      saveState()
-      postPresence()
-    } finally {
-      try {
-        if (hostOrca && hostOrca.host && hostOrca.host.has('settings.set')) {
-          await hostOrca.host.call('settings.set', { key: 'updateNow', value: false })
-        }
-      } catch {
-        // if the reset fails the switch stays on; the next check retries
-      }
-      updateRunning = false
-    }
-  }
-  checkUpdateSwitch()
-  setInterval(checkUpdateSwitch, 5000)
 
   orca.panels.handle('chat.prefs.get', async () => {
     // Source of truth: the plugin's own Orca setting (Settings → Plugins →

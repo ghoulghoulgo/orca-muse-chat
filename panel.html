@@ -587,22 +587,15 @@
         } else {
           quotaEl.textContent = ''
         }
-        let extra = ''
-        const lu = p.lastUpdate
-        if (lu && Date.now() - lu.at < 180000) {
-          if (lu.ok && lu.updated) extra = ' · 已更新到 v' + lu.version
-          else if (lu.ok) extra = ' · 已是最新版'
-          else extra = ' · 更新失败' + (lu.reason ? '（' + lu.reason + '）' : '')
-        }
         if (!p.connected) {
           dotEl.className = 'dot'
-          statusEl.textContent = '未连接' + extra
+          statusEl.textContent = '未连接'
         } else if (a.state && a.state !== 'idle') {
           dotEl.className = 'dot busy'
-          statusEl.textContent = (a.text || '忙碌中…') + extra
+          statusEl.textContent = a.text || '忙碌中…'
         } else {
           dotEl.className = 'dot on'
-          statusEl.textContent = '在线 · 空闲' + extra
+          statusEl.textContent = '在线 · 空闲'
         }
       }
 
