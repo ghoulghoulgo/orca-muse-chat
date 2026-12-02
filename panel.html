@@ -150,6 +150,42 @@
         flex: none;
         margin-top: 2px;
       }
+      .chat-img {
+        display: block;
+        max-width: 100%;
+        max-height: 240px;
+        border-radius: 6px;
+        margin-top: 4px;
+      }
+      .msg .chat-img:first-child {
+        margin-top: 0;
+      }
+      #attachBar {
+        display: none;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        border-top: 1px solid var(--orca-border, #37334a);
+        font-size: 11px;
+        color: var(--orca-muted-foreground, #9a97a8);
+      }
+      #attachBar.show {
+        display: flex;
+      }
+      #attachThumb {
+        width: 40px;
+        height: 40px;
+        object-fit: cover;
+        border-radius: 6px;
+        flex: none;
+      }
+      #attachClear {
+        padding: 2px 8px;
+        background: transparent;
+        color: var(--orca-muted-foreground, #9a97a8);
+        border: 1px solid var(--orca-border, #37334a);
+        font-weight: 400;
+      }
       .empty {
         color: var(--orca-muted-foreground, #9a97a8);
         text-align: center;
@@ -212,6 +248,11 @@
       <span class="token" id="token" title="连接令牌（点一下全选，复制后发给 Muse 一次即可）"></span>
     </header>
     <div id="msgs"><div class="empty" id="empty">跟 Muse 说点什么吧</div></div>
+    <div id="attachBar">
+      <img id="attachThumb" alt="" />
+      <span id="attachName">图片</span>
+      <button id="attachClear" type="button">✕ 移除</button>
+    </div>
     <footer>
       <textarea id="input" rows="1" placeholder="输入消息，Enter 发送"></textarea>
       <button id="send" type="button">发送</button>
@@ -227,11 +268,45 @@
       const nameEl = document.getElementById('nameText')
       const avatarEl = document.getElementById('avatar')
       const modeEl = document.getElementById('avatarMode')
+      const attachBar = document.getElementById('attachBar')
+      const attachThumb = document.getElementById('attachThumb')
+      const attachName = document.getElementById('attachName')
+      const attachClear = document.getElementById('attachClear')
       const seen = new Set()
       const allMsgs = []
+      const imageCache = new Map()
+      let pendingImage = null
       let lastAvatarVer = -1
       let avatarMode = 'both'
       let currentAvatarSrc = 'avatar.png'
+
+      function fillContent(div, msg) {
+        if (msg.text) {
+          const span = document.createElement('span')
+          span.textContent = msg.text
+          div.appendChild(span)
+        }
+        if (msg.image) {
+          const img = document.createElement('img')
+          img.className = 'chat-img'
+          img.alt = '图片'
+          const cached = imageCache.get(msg.image)
+          if (cached) {
+            img.src = cached
+          } else {
+            plugin
+              .request('chat.image.get', { file: msg.image }, { timeoutMs: 20000 })
+              .then((r) => {
+                if (r && r.dataUrl) {
+                  imageCache.set(msg.image, r.dataUrl)
+                  img.src = r.dataUrl
+                }
+              })
+              .catch(() => {})
+          }
+          div.appendChild(img)
+        }
+      }
 
       function renderMsg(msg) {
         if (msg.receipt) {
@@ -244,13 +319,13 @@
         if (msg.from === 'user') {
           const div = document.createElement('div')
           div.className = 'msg user'
-          div.textContent = msg.text
+          fillContent(div, msg)
           msgsEl.appendChild(div)
           return
         }
         const bubble = document.createElement('div')
         bubble.className = 'msg muse'
-        bubble.textContent = msg.text
+        fillContent(bubble, msg)
         if (avatarMode === 'both' || avatarMode === 'inline') {
           const row = document.createElement('div')
           row.className = 'row'
@@ -353,18 +428,91 @@
         }
       }
 
+      async function fileToDataUrl(file) {
+        const bmp = await createImageBitmap(file)
+        const maxSide = 1600
+        let scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height))
+        let q = 0.85
+        let url = ''
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const w = Math.max(1, Math.round(bmp.width * scale))
+          const h = Math.max(1, Math.round(bmp.height * scale))
+          const cv = document.createElement('canvas')
+          cv.width = w
+          cv.height = h
+          const ctx = cv.getContext('2d')
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(0, 0, w, h)
+          ctx.drawImage(bmp, 0, 0, w, h)
+          url = cv.toDataURL('image/jpeg', q)
+          if (url.length <= 950 * 1024 || attempt === 3) break
+          q -= 0.15
+          scale *= 0.8
+        }
+        return url
+      }
+
+      function setPendingImage(dataUrl, name) {
+        pendingImage = { dataUrl }
+        attachThumb.src = dataUrl
+        attachName.textContent =
+          (name || '粘贴的图片') + ' · 约 ' + Math.max(1, Math.round((dataUrl.length * 3) / 4 / 1024)) + ' KB'
+        attachBar.classList.add('show')
+      }
+
+      function clearPendingImage() {
+        pendingImage = null
+        attachBar.classList.remove('show')
+        attachThumb.src = ''
+      }
+
+      attachClear.addEventListener('click', clearPendingImage)
+
+      document.addEventListener('paste', async (e) => {
+        const items = (e.clipboardData && e.clipboardData.items) || []
+        for (const it of items) {
+          if (it.type && it.type.startsWith('image/')) {
+            e.preventDefault()
+            const f = it.getAsFile()
+            if (!f) return
+            try {
+              setPendingImage(await fileToDataUrl(f), f.name || '粘贴的图片')
+            } catch {
+              // unreadable image; ignore the paste
+            }
+            return
+          }
+        }
+      })
+
       async function send() {
         const text = inputEl.value.trim()
-        if (!text) return
+        const img = pendingImage
+        if (!text && !img) return
         sendEl.disabled = true
         try {
-          const msg = await plugin.request('chat.send', { text }, { timeoutMs: 10000 })
+          let imageUploadId = null
+          if (img) {
+            imageUploadId =
+              'u' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36)
+            const s = img.dataUrl
+            const CH = 40000
+            for (let i = 0, idx = 0; i < s.length; i += CH, idx++) {
+              await plugin.request(
+                'chat.image.chunk',
+                { uploadId: imageUploadId, idx, chunk: s.slice(i, i + CH) },
+                { timeoutMs: 15000 }
+              )
+            }
+          }
+          const msg = await plugin.request('chat.send', { text, imageUploadId }, { timeoutMs: 15000 })
           addMsg(msg)
           inputEl.value = ''
           inputEl.style.height = 'auto'
+          clearPendingImage()
           renderPresence({ connected: true, activity: { state: 'thinking', text: 'Muse 正在处理…' } })
         } catch {
-          // keep the draft so the user can retry
+          // keep the draft and the pending image so the user can retry
         } finally {
           sendEl.disabled = false
           inputEl.focus()

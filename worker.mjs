@@ -40,6 +40,9 @@ const LOG_FILE = path.join(DATA_DIR, 'messages.jsonl')
 const STATE_FILE = path.join(DATA_DIR, 'state.json')
 const TOKEN_FILE = path.join(DATA_DIR, 'token.txt')
 const AVATAR_FILE = path.join(DATA_DIR, 'avatar.png')
+const IMAGES_DIR = path.join(DATA_DIR, 'images')
+const MAX_IMAGE_CHARS = 4500000
+const imageChunks = new Map() // uploadId -> { parts: [], at }
 const CONNECTED_WINDOW_MS = 20000
 
 let token = ''
@@ -57,6 +60,7 @@ let orcaRef = null
 
 function loadAll() {
   fs.mkdirSync(DATA_DIR, { recursive: true })
+  fs.mkdirSync(IMAGES_DIR, { recursive: true })
   if (fs.existsSync(TOKEN_FILE)) {
     token = fs.readFileSync(TOKEN_FILE, 'utf8').trim()
   }
@@ -165,6 +169,18 @@ function startServer() {
         )
       })
     }
+    if (req.method === 'GET' && url.pathname === '/image') {
+      const file = String(url.searchParams.get('file') || '')
+      if (!/^images\/[\w.-]+$/.test(file)) return send(400, { error: 'bad file' })
+      const full = path.join(DATA_DIR, file)
+      if (!full.startsWith(DATA_DIR) || !fs.existsSync(full)) {
+        return send(404, { error: 'not found' })
+      }
+      const ext = path.extname(full).toLowerCase()
+      const type = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+      res.writeHead(200, { 'content-type': type })
+      return res.end(fs.readFileSync(full))
+    }
     if (req.method === 'GET' && url.pathname === '/history') {
       const limit = Math.min(Number(url.searchParams.get('limit') || 50) || 50, 500)
       return send(200, { messages: messages.slice(-limit) })
@@ -249,12 +265,60 @@ export default async function activate(orca) {
   loadAll()
   startServer()
 
-  orca.panels.handle('chat.send', async ({ text } = {}) => {
+  orca.panels.handle('chat.send', async ({ text, imageUploadId } = {}) => {
     const trimmed = String(text ?? '').trim()
-    if (!trimmed) throw new Error('empty message')
-    const msg = append('user', trimmed)
+    let imageRef = null
+    if (imageUploadId) {
+      const key = String(imageUploadId)
+      const entry = imageChunks.get(key)
+      imageChunks.delete(key)
+      if (!entry) throw new Error('image upload missing or expired')
+      const dataUrl = entry.parts.join('')
+      const m = /^data:image\/(png|jpeg|webp);base64,(.+)$/.exec(dataUrl)
+      if (!m) throw new Error('bad image data')
+      const bytes = Buffer.from(m[2], 'base64')
+      if (bytes.length === 0 || bytes.length > 3500000) throw new Error('image too large')
+      const ext = m[1] === 'jpeg' ? 'jpg' : m[1]
+      fs.mkdirSync(IMAGES_DIR, { recursive: true })
+      imageRef = `images/${state.nextId}.${ext}`
+      fs.writeFileSync(path.join(DATA_DIR, imageRef), bytes)
+    }
+    if (!trimmed && !imageRef) throw new Error('empty message')
+    const msg = append('user', trimmed, false, imageRef ? { image: imageRef } : {})
     setActivity('thinking', 'Muse 正在处理…')
     return msg
+  })
+
+  orca.panels.handle('chat.image.chunk', async ({ uploadId, idx, chunk } = {}) => {
+    const id = String(uploadId || '')
+    if (!id) throw new Error('missing uploadId')
+    const now = Date.now()
+    for (const [k, v] of imageChunks) {
+      if (now - v.at > 10 * 60 * 1000) imageChunks.delete(k)
+    }
+    let entry = imageChunks.get(id)
+    if (!entry) {
+      entry = { parts: [], at: now }
+      imageChunks.set(id, entry)
+    }
+    entry.at = now
+    entry.parts[Number(idx) || 0] = String(chunk || '')
+    const total = entry.parts.reduce((n, p) => n + (p ? p.length : 0), 0)
+    if (total > MAX_IMAGE_CHARS) {
+      imageChunks.delete(id)
+      throw new Error('image too large')
+    }
+    return { ok: true, received: total }
+  })
+
+  orca.panels.handle('chat.image.get', async ({ file } = {}) => {
+    const f = String(file || '')
+    if (!/^images\/[\w.-]+$/.test(f)) throw new Error('bad file')
+    const full = path.join(DATA_DIR, f)
+    if (!full.startsWith(DATA_DIR) || !fs.existsSync(full)) throw new Error('not found')
+    const ext = path.extname(full).toLowerCase()
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+    return { dataUrl: `data:${mime};base64,` + fs.readFileSync(full).toString('base64') }
   })
 
   orca.panels.handle('chat.history', async ({ limit } = {}) => {
