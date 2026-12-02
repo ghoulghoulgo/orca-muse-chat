@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.10).
+// Muse Chat worker (v0.4.11).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -381,7 +381,7 @@ function startServer() {
           return send(200, { ok: true, identity: state.identity })
         }
         const text = String(data.text ?? '').trim()
-        if (!text && !(url.pathname === '/reply' && (data.card || data.openFile))) {
+        if (!text && !(url.pathname === '/reply' && (data.card || data.openFile || data.image))) {
           return send(400, { error: 'empty text' })
         }
         if (url.pathname === '/mirror') {
@@ -407,6 +407,25 @@ function startServer() {
           if (options) extras.options = options
           const openFile = cleanOpenFile(data.openFile)
           if (openFile) extras.openFile = openFile
+          // Muse sends an image (v0.4.11): {base64, ext} -> stored in the
+          // same images/ store as user pastes; the panel renders msg.image.
+          if (data.image && typeof data.image === 'object') {
+            const ext = String(data.image.ext ?? 'png').toLowerCase().replace(/[^a-z]/g, '')
+            const b64 = String(data.image.base64 ?? '')
+            if (['png', 'jpeg', 'jpg', 'gif', 'webp'].includes(ext) && b64) {
+              try {
+                const bytes = Buffer.from(b64, 'base64')
+                if (bytes.length > 0 && bytes.length <= 3500000) {
+                  fs.mkdirSync(IMAGES_DIR, { recursive: true })
+                  const ref = `images/${state.nextId}.${ext === 'jpg' ? 'jpeg' : ext}`
+                  fs.writeFileSync(path.join(DATA_DIR, ref), bytes)
+                  extras.image = ref
+                }
+              } catch {
+                // a bad image payload never blocks the text reply
+              }
+            }
+          }
         }
         const msg = append('muse', text, false, isReceipt ? { receipt: true } : extras)
         pushMessage(msg)

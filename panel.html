@@ -603,7 +603,7 @@
       // types in over ~2s, then the final linkified rendering replaces it.
       // Backlog/history messages (older than 20s) render instantly.
       function maybeType(msg) {
-        if (msg.from !== 'muse' || msg.receipt || !msg.text || msg.card || msg.openFile) return
+        if (msg.from !== 'muse' || msg.receipt || !msg.text || msg.card || msg.openFile || msg.image) return
         if (Date.now() - (msg.ts || 0) > 20000) return
         const last = msgsEl.lastElementChild
         if (!last) return
