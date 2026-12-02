@@ -252,6 +252,21 @@
         opacity: 0.6;
         cursor: default;
       }
+      .fileview {
+        display: none;
+        margin-top: 6px;
+        padding: 8px 10px;
+        border: 1px solid var(--orca-border, #37334a);
+        border-radius: 8px;
+        background: var(--orca-background, rgba(255, 255, 255, 0.03));
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 11.5px;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-break: break-word;
+        max-height: 420px;
+        overflow-y: auto;
+      }
       .msg .chat-img:first-child {
         margin-top: 0;
       }
@@ -508,6 +523,46 @@
               })
           })
           div.appendChild(b)
+          const view = document.createElement('pre')
+          view.className = 'fileview'
+          const vb = document.createElement('button')
+          vb.type = 'button'
+          vb.className = 'openfile'
+          vb.textContent = '查看内容'
+          let loaded = false
+          vb.addEventListener('click', () => {
+            if (view.style.display === 'block') {
+              view.style.display = 'none'
+              vb.textContent = '查看内容'
+              return
+            }
+            if (loaded) {
+              view.style.display = 'block'
+              vb.textContent = '收起'
+              return
+            }
+            vb.disabled = true
+            vb.textContent = '正在读取…'
+            orca.plugin
+              .request('chat.readLocal', { filePath: msg.openFile.path }, { timeoutMs: 20000 })
+              .then((r) => {
+                vb.disabled = false
+                if (r && r.ok) {
+                  loaded = true
+                  view.textContent = r.text + (r.truncated ? '\n\n（文件较长，只显示了前一部分）' : '')
+                  view.style.display = 'block'
+                  vb.textContent = '收起'
+                } else {
+                  vb.textContent = '读取失败，点此重试'
+                }
+              })
+              .catch(() => {
+                vb.disabled = false
+                vb.textContent = '读取失败，点此重试'
+              })
+          })
+          div.appendChild(vb)
+          div.appendChild(view)
         }
       }
 

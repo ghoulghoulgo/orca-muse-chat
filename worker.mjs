@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.7).
+// Muse Chat worker (v0.4.8).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -542,6 +542,28 @@ export default async function activate(orca) {
     } catch (e) {
       wlog(`openLocal failed: ${f.path} :: ${String(e).slice(0, 200)}`)
       return { ok: false, error: 'open failed' }
+    }
+  })
+
+  // Read a local text file so the panel can display it inline (v0.4.8) —
+  // the reliable path when the OS has no default app for the extension.
+  const TEXT_EXTS = new Set(['md', 'txt', 'json', 'log', 'csv', 'tsv', 'yaml', 'yml', 'toml', 'ini', 'xml', 'html', 'htm', 'js', 'mjs', 'ts', 'py', 'sh', 'ps1'])
+  const READ_CAP = 180 * 1024
+  orca.panels.handle('chat.readLocal', async ({ filePath } = {}) => {
+    const f = cleanOpenFile({ path: filePath })
+    if (!f) return { ok: false, error: 'bad path' }
+    const ext = (f.path.split('.').pop() || '').toLowerCase()
+    if (!TEXT_EXTS.has(ext)) return { ok: false, error: 'not a text file' }
+    try {
+      const st = fs.statSync(f.path)
+      if (!st.isFile()) return { ok: false, error: 'not a file' }
+      const buf = fs.readFileSync(f.path)
+      const slice = buf.subarray(0, READ_CAP)
+      wlog(`readLocal ok: ${f.path} (${slice.length} of ${buf.length} bytes)`)
+      return { ok: true, text: slice.toString('utf8'), truncated: buf.length > READ_CAP }
+    } catch (e) {
+      wlog(`readLocal failed: ${f.path} :: ${String(e).slice(0, 200)}`)
+      return { ok: false, error: 'read failed' }
     }
   })
 
