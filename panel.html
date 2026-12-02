@@ -275,6 +275,8 @@
       const seen = new Set()
       const allMsgs = []
       const imageCache = new Map()
+      const avatarCache = new Map()
+      let avatarState = 'idle'
       let pendingImage = null
       let lastAvatarVer = -1
       let avatarMode = 'both'
@@ -374,16 +376,26 @@
         }
       }
 
-      async function applyIdentity(ver) {
+      function setAvatarSrc(src) {
+        currentAvatarSrc = src
+        avatarEl.src = src
+        document.querySelectorAll('.avatar-sm').forEach((i) => (i.src = src))
+      }
+
+      async function applyIdentity(ver, state) {
+        state = state || 'idle'
+        avatarState = state
+        if (avatarCache.has(state)) {
+          setAvatarSrc(avatarCache.get(state))
+          lastAvatarVer = ver
+          return
+        }
         try {
-          const idn = await plugin.request('chat.identity', {}, { timeoutMs: 8000 })
+          const idn = await plugin.request('chat.identity', { state }, { timeoutMs: 10000 })
           if (idn.name) nameEl.textContent = idn.name
           if (idn.avatarDataUrl) {
-            currentAvatarSrc = idn.avatarDataUrl
-            avatarEl.src = currentAvatarSrc
-            document
-              .querySelectorAll('.avatar-sm')
-              .forEach((i) => (i.src = currentAvatarSrc))
+            avatarCache.set(state, idn.avatarDataUrl)
+            if (avatarState === state) setAvatarSrc(idn.avatarDataUrl)
           }
           lastAvatarVer = ver
         } catch {
@@ -396,8 +408,10 @@
         const a = p.activity || {}
         const idn = p.identity || {}
         if (idn.name) nameEl.textContent = idn.name
-        if (typeof idn.avatarVer === 'number' && idn.avatarVer !== lastAvatarVer) {
-          applyIdentity(idn.avatarVer)
+        const ver = typeof idn.avatarVer === 'number' ? idn.avatarVer : lastAvatarVer
+        const st = !p.connected ? avatarState : a.state && a.state !== 'idle' ? a.state : 'idle'
+        if (ver !== lastAvatarVer || st !== avatarState) {
+          applyIdentity(ver, st)
         }
         if (!p.connected) {
           dotEl.className = 'dot'

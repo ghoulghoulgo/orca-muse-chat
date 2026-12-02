@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.3).
+// Muse Chat worker (v0.3.4).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -43,7 +43,14 @@ const LOG_FILE = path.join(DATA_DIR, 'messages.jsonl')
 const STATE_FILE = path.join(DATA_DIR, 'state.json')
 const TOKEN_FILE = path.join(DATA_DIR, 'token.txt')
 const AVATAR_EXTS = ['gif', 'png', 'jpg', 'webp']
-function findAvatar(dir) {
+const AVATAR_STATES = ['idle', 'thinking', 'working', 'researching', 'busy']
+function findAvatar(dir, state) {
+  if (state && state !== 'idle') {
+    for (const e of AVATAR_EXTS) {
+      const p = path.join(dir, `avatar-${state}.${e}`)
+      if (fs.existsSync(p)) return p
+    }
+  }
   for (const e of AVATAR_EXTS) {
     const p = path.join(dir, `avatar.${e}`)
     if (fs.existsSync(p)) return p
@@ -373,10 +380,11 @@ export default async function activate(orca) {
     return state.prefs
   })
 
-  orca.panels.handle('chat.identity', async () => {
+  orca.panels.handle('chat.identity', async ({ state } = {}) => {
+    const st = AVATAR_STATES.includes(state) ? state : 'idle'
     let avatarDataUrl = null
     try {
-      const p = findAvatar(DATA_DIR) || findAvatar(PLUGIN_DIR)
+      const p = findAvatar(DATA_DIR, st) || findAvatar(PLUGIN_DIR, st)
       if (p) {
         avatarDataUrl = `data:${avatarMime(p)};base64,` + fs.readFileSync(p).toString('base64')
       }
