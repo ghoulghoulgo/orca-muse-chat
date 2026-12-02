@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.19).
+// Muse Chat worker (v0.4.20).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -81,7 +81,7 @@ function avatarMime(p) {
 const IMAGES_DIR = path.join(DATA_DIR, 'images')
 const MAX_IMAGE_CHARS = 4500000
 const imageChunks = new Map() // uploadId -> { parts: [], at }
-const CONNECTED_WINDOW_MS = 20000
+const CONNECTED_WINDOW_MS = 180000
 
 let token = ''
 let messages = [] // { id, ts, from: 'user' | 'muse', text, mirror? }
@@ -118,6 +118,9 @@ function loadAll() {
   if (!state.activity) state.activity = { state: 'idle', text: '', at: 0 }
   if (!state.identity) state.identity = { name: 'Muse', avatarVer: 0 }
   if (!state.prefs) state.prefs = { avatarMode: 'both' }
+  if (typeof state.lastMuseSeen === 'number' && state.lastMuseSeen > 0) {
+    lastMuseSeen = state.lastMuseSeen
+  }
   if (fs.existsSync(LOG_FILE)) {
     messages = fs
       .readFileSync(LOG_FILE, 'utf8')
@@ -267,6 +270,10 @@ function startServer() {
     }
     if (!authed(req)) return send(401, { error: 'unauthorized' })
     lastMuseSeen = Date.now()
+    if (lastMuseSeen - (state.lastMuseSeen || 0) > 10000) {
+      state.lastMuseSeen = lastMuseSeen
+      saveState()
+    }
     if (req.method === 'GET' && url.pathname === '/pending') {
       return send(200, {
         messages: messages.filter(
