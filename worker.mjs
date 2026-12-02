@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.2.0).
+// Muse Chat worker (v0.3.3).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -33,13 +33,33 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+
+const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url))
 
 const PORT = 8791
 const DATA_DIR = path.join(os.homedir(), '.muse-orca-chat')
 const LOG_FILE = path.join(DATA_DIR, 'messages.jsonl')
 const STATE_FILE = path.join(DATA_DIR, 'state.json')
 const TOKEN_FILE = path.join(DATA_DIR, 'token.txt')
-const AVATAR_FILE = path.join(DATA_DIR, 'avatar.png')
+const AVATAR_EXTS = ['gif', 'png', 'jpg', 'webp']
+function findAvatar(dir) {
+  for (const e of AVATAR_EXTS) {
+    const p = path.join(dir, `avatar.${e}`)
+    if (fs.existsSync(p)) return p
+  }
+  return null
+}
+function avatarMime(p) {
+  const ext = path.extname(p).slice(1).toLowerCase()
+  return ext === 'gif'
+    ? 'image/gif'
+    : ext === 'jpg'
+      ? 'image/jpeg'
+      : ext === 'webp'
+        ? 'image/webp'
+        : 'image/png'
+}
 const IMAGES_DIR = path.join(DATA_DIR, 'images')
 const MAX_IMAGE_CHARS = 4500000
 const imageChunks = new Map() // uploadId -> { parts: [], at }
@@ -218,9 +238,20 @@ function startServer() {
           const name = String(data.name ?? '').trim().slice(0, 40)
           if (name) state.identity.name = name
           const b64 = String(data.avatarPngBase64 ?? '')
-          if (b64 && b64.length <= 400 * 1024) {
+          if (b64 && b64.length <= 1400000) {
             try {
-              fs.writeFileSync(AVATAR_FILE, Buffer.from(b64, 'base64'))
+              const buf = Buffer.from(b64, 'base64')
+              let ext = 'png'
+              if (buf.length > 3 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) {
+                ext = 'gif'
+              } else if (buf.length > 2 && buf[0] === 0xff && buf[1] === 0xd8) {
+                ext = 'jpg'
+              }
+              for (const e of AVATAR_EXTS) {
+                const p = path.join(DATA_DIR, `avatar.${e}`)
+                if (e !== ext && fs.existsSync(p)) fs.rmSync(p)
+              }
+              fs.writeFileSync(path.join(DATA_DIR, `avatar.${ext}`), buf)
               state.identity.avatarVer += 1
             } catch {
               // ignore a bad avatar payload; the name still applies
@@ -345,12 +376,12 @@ export default async function activate(orca) {
   orca.panels.handle('chat.identity', async () => {
     let avatarDataUrl = null
     try {
-      if (fs.existsSync(AVATAR_FILE)) {
-        avatarDataUrl =
-          'data:image/png;base64,' + fs.readFileSync(AVATAR_FILE).toString('base64')
+      const p = findAvatar(DATA_DIR) || findAvatar(PLUGIN_DIR)
+      if (p) {
+        avatarDataUrl = `data:${avatarMime(p)};base64,` + fs.readFileSync(p).toString('base64')
       }
     } catch {
-      // fall through with the bundled avatar
+      // fall through with no avatar override
     }
     return { ...state.identity, avatarDataUrl }
   })
