@@ -499,30 +499,6 @@
           div.appendChild(wrap)
         }
         if (msg.openFile && msg.openFile.path) {
-          const b = document.createElement('button')
-          b.type = 'button'
-          b.className = 'openfile'
-          b.textContent = '打开文件：' + (msg.openFile.label || msg.openFile.path)
-          b.title = msg.openFile.path
-          b.addEventListener('click', () => {
-            b.disabled = true
-            b.textContent = '正在打开…'
-            orca.plugin
-              .request('chat.openLocal', { filePath: msg.openFile.path }, { timeoutMs: 15000 })
-              .then((r) => {
-                if (r && r.ok) {
-                  b.textContent = '已打开'
-                } else {
-                  b.textContent = '打开失败，点此重试'
-                  b.disabled = false
-                }
-              })
-              .catch(() => {
-                b.textContent = '打开失败，点此重试'
-                b.disabled = false
-              })
-          })
-          div.appendChild(b)
           const view = document.createElement('pre')
           view.className = 'fileview'
           const vb = document.createElement('button')
