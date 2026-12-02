@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.6).
+// Muse Chat worker (v0.3.8).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -28,6 +28,7 @@
 // (Muse's side polls /pending every few seconds), so the panel can show
 // whether Muse is connected, plus the activity Muse last reported.
 
+import { execFile } from 'node:child_process'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -137,13 +138,22 @@ function append(from, text, mirror = false, extra = {}) {
   return msg
 }
 
+function pluginVersion() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'orca-plugin.json'), 'utf8')).version || ''
+  } catch {
+    return ''
+  }
+}
+
 function presence() {
   const now = Date.now()
   return {
     connected: lastMuseSeen > 0 && now - lastMuseSeen <= CONNECTED_WINDOW_MS,
     agoMs: lastMuseSeen ? now - lastMuseSeen : null,
     activity: state.activity || { state: 'idle', text: '', at: 0 },
-    identity: state.identity || { name: 'Muse', avatarVer: 0 }
+    identity: state.identity || { name: 'Muse', avatarVer: 0 },
+    version: pluginVersion()
   }
 }
 
@@ -373,6 +383,46 @@ export default async function activate(orca) {
   orca.panels.handle('chat.info', async () => ({ token, port: PORT }))
 
   orca.panels.handle('chat.presence', async () => presence())
+
+  // Self-update for Git installs: the installed plugin folder is a checkout
+  // of the plugin repo, so fetch + compare + pull brings it current; Orca
+  // then reloads the plugin. A dev-folder install has no .git and reports
+  // 'no-repo' so the panel can say so.
+  orca.panels.handle('chat.update', async () => {
+    const version = pluginVersion()
+    if (!fs.existsSync(path.join(PLUGIN_DIR, '.git'))) {
+      return { ok: false, reason: 'no-repo', version }
+    }
+    const run = (args) =>
+      new Promise((resolve) => {
+        execFile('git', args, { cwd: PLUGIN_DIR, timeout: 90000, windowsHide: true }, (err, stdout, stderr) =>
+          resolve({
+            code: err ? 1 : 0,
+            out: String(stdout || '').trim(),
+            err: String(stderr || '').trim()
+          })
+        )
+      })
+    const head = await run(['rev-parse', 'HEAD'])
+    if (head.code !== 0) return { ok: false, reason: 'git-failed', version, detail: head.err.slice(0, 200) }
+    const fetched = await run(['fetch', '--quiet'])
+    if (fetched.code !== 0) {
+      return { ok: false, reason: 'fetch-failed', version, detail: fetched.err.slice(0, 200) }
+    }
+    let upstream = await run(['rev-parse', '@{u}'])
+    if (upstream.code !== 0) upstream = await run(['rev-parse', 'origin/main'])
+    if (upstream.code !== 0) {
+      return { ok: false, reason: 'no-upstream', version, detail: upstream.err.slice(0, 200) }
+    }
+    if (upstream.out && upstream.out === head.out) {
+      return { ok: true, upToDate: true, version }
+    }
+    const pulled = await run(['pull', '--ff-only'])
+    if (pulled.code !== 0) {
+      return { ok: false, reason: 'pull-failed', version, detail: pulled.err.slice(0, 200) }
+    }
+    return { ok: true, updated: true, version: pluginVersion() }
+  })
 
   orca.panels.handle('chat.prefs.get', async () => {
     // Source of truth: the plugin's own Orca setting (Settings → Plugins →

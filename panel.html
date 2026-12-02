@@ -78,6 +78,26 @@
           opacity: 0.35;
         }
       }
+      header .ver {
+        font-size: 11px;
+        color: var(--orca-muted-foreground, #9a97a8);
+        flex: none;
+      }
+      header #updateBtn {
+        font: inherit;
+        font-size: 11px;
+        color: var(--orca-foreground, #eceaf4);
+        background: transparent;
+        border: 1px solid var(--orca-border, #37334a);
+        border-radius: 6px;
+        padding: 2px 8px;
+        flex: none;
+        cursor: pointer;
+      }
+      header #updateBtn:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
       header .token {
         font-size: 11px;
         color: var(--orca-muted-foreground, #9a97a8);
@@ -237,6 +257,8 @@
           <span class="status"><span class="dot" id="dot"></span><span id="statusText">连接中…</span></span>
         </div>
       </div>
+      <span class="ver" id="ver"></span>
+      <button id="updateBtn" type="button" title="从 GitHub 检查并安装最新版">更新</button>
       <span class="token" id="token" title="连接令牌（点一下全选，复制后发给 Muse 一次即可）"></span>
     </header>
     <div id="msgs"><div class="empty" id="empty">跟 Muse 说点什么吧</div></div>
@@ -255,6 +277,8 @@
       const inputEl = document.getElementById('input')
       const sendEl = document.getElementById('send')
       const tokenEl = document.getElementById('token')
+      const verEl = document.getElementById('ver')
+      const updateBtn = document.getElementById('updateBtn')
       const dotEl = document.getElementById('dot')
       const statusEl = document.getElementById('statusText')
       const nameEl = document.getElementById('nameText')
@@ -444,6 +468,7 @@
 
       function renderPresence(p) {
         if (!p) return
+        if (p.version) verEl.textContent = 'v' + p.version
         const a = p.activity || {}
         const idn = p.identity || {}
         if (idn.name) {
@@ -587,6 +612,31 @@
         inputEl.style.height = 'auto'
         inputEl.style.height = Math.min(inputEl.scrollHeight, 110) + 'px'
       })
+      updateBtn.addEventListener('click', async () => {
+        updateBtn.disabled = true
+        const old = updateBtn.textContent
+        updateBtn.textContent = '检查中…'
+        try {
+          const r = await plugin.request('chat.update', {}, { timeoutMs: 120000 })
+          if (r && r.ok && r.updated) {
+            updateBtn.textContent = '已更新到 v' + r.version
+          } else if (r && r.ok) {
+            updateBtn.textContent = '已是最新版'
+          } else if (r && r.reason === 'no-repo') {
+            updateBtn.textContent = '开发版不可更新'
+          } else {
+            updateBtn.textContent = '更新失败'
+            updateBtn.title = (r && r.detail) || ''
+          }
+        } catch {
+          updateBtn.textContent = '更新失败'
+        }
+        setTimeout(() => {
+          updateBtn.textContent = old
+          updateBtn.disabled = false
+        }, 5000)
+      })
+
       tokenEl.addEventListener('click', () => {
         const range = document.createRange()
         range.selectNodeContents(tokenEl)
