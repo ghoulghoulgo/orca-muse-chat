@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.8).
+// Muse Chat worker (v0.3.9).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -81,7 +81,8 @@ let state = {
   museCursor: 0,
   activity: { state: 'idle', text: '', at: 0 },
   identity: { name: 'Muse', avatarVer: 0 },
-  prefs: { avatarMode: 'both' }
+  prefs: { avatarMode: 'both' },
+  lastUpdate: null
 }
 let lastMuseSeen = 0
 let server = null
@@ -153,7 +154,8 @@ function presence() {
     agoMs: lastMuseSeen ? now - lastMuseSeen : null,
     activity: state.activity || { state: 'idle', text: '', at: 0 },
     identity: state.identity || { name: 'Muse', avatarVer: 0 },
-    version: pluginVersion()
+    version: pluginVersion(),
+    lastUpdate: state.lastUpdate || null
   }
 }
 
@@ -388,7 +390,7 @@ export default async function activate(orca) {
   // of the plugin repo, so fetch + compare + pull brings it current; Orca
   // then reloads the plugin. A dev-folder install has no .git and reports
   // 'no-repo' so the panel can say so.
-  orca.panels.handle('chat.update', async () => {
+  async function doUpdate() {
     const version = pluginVersion()
     if (!fs.existsSync(path.join(PLUGIN_DIR, '.git'))) {
       return { ok: false, reason: 'no-repo', version }
@@ -422,7 +424,48 @@ export default async function activate(orca) {
       return { ok: false, reason: 'pull-failed', version, detail: pulled.err.slice(0, 200) }
     }
     return { ok: true, updated: true, version: pluginVersion() }
-  })
+  }
+  orca.panels.handle('chat.update', async () => doUpdate())
+
+  // The "检查并安装更新" toggle in Orca's plugin settings: when the user
+  // flips it on, run the update, record the result for the panel's status
+  // line, and flip the switch back off.
+  let updateRunning = false
+  async function checkUpdateSwitch() {
+    if (updateRunning) return
+    let settings = {}
+    try {
+      if (hostOrca && hostOrca.host && hostOrca.host.has('settings.get')) {
+        const r = await hostOrca.host.call('settings.get', {})
+        settings = (r && r.settings) || {}
+      }
+    } catch {
+      return
+    }
+    if (settings.updateNow !== true) return
+    updateRunning = true
+    try {
+      const r = await doUpdate()
+      state.lastUpdate = { at: Date.now(), ...r }
+      saveState()
+      pushPresence()
+    } catch (err) {
+      state.lastUpdate = { at: Date.now(), ok: false, reason: 'error', detail: String(err).slice(0, 200) }
+      saveState()
+      pushPresence()
+    } finally {
+      try {
+        if (hostOrca && hostOrca.host && hostOrca.host.has('settings.set')) {
+          await hostOrca.host.call('settings.set', { key: 'updateNow', value: false })
+        }
+      } catch {
+        // if the reset fails the switch stays on; the next check retries
+      }
+      updateRunning = false
+    }
+  }
+  checkUpdateSwitch()
+  setInterval(checkUpdateSwitch, 5000)
 
   orca.panels.handle('chat.prefs.get', async () => {
     // Source of truth: the plugin's own Orca setting (Settings → Plugins →
