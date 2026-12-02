@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.4.6).
+// Muse Chat worker (v0.4.7).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -30,6 +30,7 @@
 
 import http from 'node:http'
 import fs from 'node:fs'
+import { execFile } from 'node:child_process'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
@@ -160,6 +161,20 @@ function cleanCard(c) {
   const imageUrl = String(c.imageUrl ?? '').trim()
   if (/^https?:\/\//i.test(imageUrl)) card.imageUrl = imageUrl.slice(0, 500)
   return card
+}
+
+// A local-file attachment on a Muse reply: the panel renders an
+// "open file" button; clicking it asks this worker (RPC chat.openLocal)
+// to open the file with the system default app. Paths are validated
+// strictly: absolute Windows path, no shell metacharacters.
+function cleanOpenFile(f) {
+  if (!f || typeof f !== 'object') return null
+  const p = String(f.path ?? '').trim()
+  if (!p || p.length > 300) return null
+  if (!/^[A-Za-z]:[\\/]/.test(p)) return null
+  if (/["&|<>^%`\r\n]/.test(p)) return null
+  const label = String(f.label ?? '').trim().slice(0, 80) || p.split(/[\\/]/).pop() || p
+  return { path: p, label }
 }
 
 function cleanOptions(o) {
@@ -366,7 +381,7 @@ function startServer() {
           return send(200, { ok: true, identity: state.identity })
         }
         const text = String(data.text ?? '').trim()
-        if (!text && !(url.pathname === '/reply' && data.card)) {
+        if (!text && !(url.pathname === '/reply' && (data.card || data.openFile))) {
           return send(400, { error: 'empty text' })
         }
         if (url.pathname === '/mirror') {
@@ -390,6 +405,8 @@ function startServer() {
           }
           const options = cleanOptions(data.options)
           if (options) extras.options = options
+          const openFile = cleanOpenFile(data.openFile)
+          if (openFile) extras.openFile = openFile
         }
         const msg = append('muse', text, false, isReceipt ? { receipt: true } : extras)
         pushMessage(msg)
@@ -507,6 +524,26 @@ export default async function activate(orca) {
   })
 
   orca.panels.handle('chat.info', async () => ({ token, port: PORT }))
+
+  // Open a local file with the system default application (v0.4.7).
+  // Uses rundll32's FileProtocolHandler so no shell ever parses the path.
+  orca.panels.handle('chat.openLocal', async ({ filePath } = {}) => {
+    const f = cleanOpenFile({ path: filePath })
+    if (!f) return { ok: false, error: 'bad path' }
+    if (!fs.existsSync(f.path)) return { ok: false, error: 'not found' }
+    try {
+      await new Promise((resolve, reject) => {
+        execFile('rundll32.exe', ['url.dll,FileProtocolHandler', f.path], (err) =>
+          err ? reject(err) : resolve()
+        )
+      })
+      wlog(`openLocal ok: ${f.path}`)
+      return { ok: true }
+    } catch (e) {
+      wlog(`openLocal failed: ${f.path} :: ${String(e).slice(0, 200)}`)
+      return { ok: false, error: 'open failed' }
+    }
+  })
 
   orca.panels.handle('chat.presence', async () => presence())
 

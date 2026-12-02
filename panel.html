@@ -230,6 +230,28 @@
         opacity: 0.55;
         cursor: default;
       }
+      .openfile {
+        font: inherit;
+        font-size: 12px;
+        color: var(--orca-foreground, #eceaf4);
+        background: var(--orca-accent, rgba(127, 119, 221, 0.12));
+        border: 1px solid var(--orca-border, #37334a);
+        border-radius: 8px;
+        padding: 6px 12px;
+        margin-top: 6px;
+        cursor: pointer;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .openfile:hover:not(:disabled) {
+        filter: brightness(1.2);
+      }
+      .openfile:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
       .msg .chat-img:first-child {
         margin-top: 0;
       }
@@ -461,6 +483,32 @@
           }
           div.appendChild(wrap)
         }
+        if (msg.openFile && msg.openFile.path) {
+          const b = document.createElement('button')
+          b.type = 'button'
+          b.className = 'openfile'
+          b.textContent = '打开文件：' + (msg.openFile.label || msg.openFile.path)
+          b.title = msg.openFile.path
+          b.addEventListener('click', () => {
+            b.disabled = true
+            b.textContent = '正在打开…'
+            orca.plugin
+              .request('chat.openLocal', { filePath: msg.openFile.path }, { timeoutMs: 15000 })
+              .then((r) => {
+                if (r && r.ok) {
+                  b.textContent = '已打开'
+                } else {
+                  b.textContent = '打开失败，点此重试'
+                  b.disabled = false
+                }
+              })
+              .catch(() => {
+                b.textContent = '打开失败，点此重试'
+                b.disabled = false
+              })
+          })
+          div.appendChild(b)
+        }
       }
 
       function renderMsg(msg) {
@@ -524,7 +572,7 @@
       // types in over ~2s, then the final linkified rendering replaces it.
       // Backlog/history messages (older than 20s) render instantly.
       function maybeType(msg) {
-        if (msg.from !== 'muse' || msg.receipt || !msg.text || msg.card) return
+        if (msg.from !== 'muse' || msg.receipt || !msg.text || msg.card || msg.openFile) return
         if (Date.now() - (msg.ts || 0) > 20000) return
         const last = msgsEl.lastElementChild
         if (!last) return
