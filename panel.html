@@ -573,12 +573,36 @@
       }
 
       sendEl.addEventListener('click', send)
+      let composing = false
+      inputEl.addEventListener('compositionstart', () => {
+        composing = true
+      })
+      inputEl.addEventListener('compositionend', () => {
+        composing = false
+      })
       inputEl.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
+          // Never hijack Enter while an IME composition is in progress:
+          // that Enter confirms the candidate, it is not a send.
+          if (composing || e.isComposing || e.keyCode === 229) return
           e.preventDefault()
           send()
         }
       })
+      // Keep the input focused when the panel is switched back to, so the
+      // IME attaches immediately instead of swallowing the first input.
+      const focusInput = () => {
+        try {
+          inputEl.focus({ preventScroll: true })
+        } catch {
+          inputEl.focus()
+        }
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) setTimeout(focusInput, 50)
+      })
+      window.addEventListener('focus', () => setTimeout(focusInput, 50))
+      setTimeout(focusInput, 300)
       inputEl.addEventListener('input', () => {
         inputEl.style.height = 'auto'
         inputEl.style.height = Math.min(inputEl.scrollHeight, 110) + 'px'

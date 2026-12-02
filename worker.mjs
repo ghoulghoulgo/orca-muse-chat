@@ -1,4 +1,4 @@
-// Muse Chat worker (v0.3.10).
+// Muse Chat worker (v0.3.11).
 //
 // Runs inside Orca as a trusted worker (a plain Node.js process). It:
 //  - keeps the chat log on disk (~/.muse-orca-chat/messages.jsonl),
@@ -232,7 +232,7 @@ function startServer() {
       let body = ''
       req.on('data', (chunk) => {
         body += chunk
-        if (body.length > 256 * 1024) req.destroy()
+        if (body.length > 2 * 1024 * 1024) req.destroy()
       })
       req.on('end', () => {
         let data = {}
